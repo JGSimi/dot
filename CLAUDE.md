@@ -15,8 +15,10 @@ Terminal nativo de macOS feito só para usar o Claude Code, pensado para trabalh
   Rodado de dentro do Dot (`TERM_PROGRAM=Dot`), só compila: relance de fora.
 - `scripts/build-app.sh [debug|release]`: só compila e monta o `.app` (assinatura ad-hoc).
 - `scripts/release.sh [versão]`: build universal, assinatura Developer ID com runtime reforçado, notarização
-  e selo do app (zip), depois `dist/Dot.dmg` assinado, notarizado e selado. Falha se a Apple recusar.
-  `DOT_SKIP_NOTARIZE=1` só assina (para testar o build com runtime reforçado sem esperar a Apple).
+  e selo do app (zip), depois `dist/Dot.dmg` assinado, notarizado e selado, e `docs/appcast.xml` (atualização
+  automática). Falha se a Apple recusar ou se a chave EdDSA do Keychain não for o par de `SUPublicEDKey`.
+  `DOT_SKIP_NOTARIZE=1` só assina, sem appcast (para testar o build com runtime reforçado sem esperar a Apple).
+  `DOT_NOTES="..."` vira o texto da versão no appcast.
 - `swift scripts/make-icon.swift`: gera `Resources/AppIcon.icns`.
 - `scripts/check-ui.sh`: regras fixas de interface (raio fora de `Radius`, texto com contraste abaixo de 4,5:1,
   caixa alta, nome provisório "Sessão N"). Rodar antes de commitar; falha se alguma voltar.
@@ -30,16 +32,22 @@ Terminal nativo de macOS feito só para usar o Claude Code, pensado para trabalh
 Repositório público `JGSimi/dot` (MIT); site em https://jgsimi.github.io/dot/. Publicar release sai para fora:
 só com o ok do João.
 
-1. Subir `CFBundleShortVersionString` em `Resources/Info.plist` (o número do build sai de `git rev-list --count`).
+1. Subir `CFBundleShortVersionString` em `Resources/Info.plist` (o número do build sai de `git rev-list --count`,
+   e é ele que o Sparkle compara: cada versão precisa de pelo menos um commit novo).
 2. `scripts/check-ui.sh` e conferir o app (`scripts/run.sh` fora do Dot) antes de empacotar.
 3. Commit e push da versão.
-4. `scripts/release.sh <versão>`: leva alguns minutos (duas notarizações). Termina com
-   "app e DMG notarizados e com selo".
+4. `DOT_NOTES="<o que mudou>" scripts/release.sh <versão>`: leva alguns minutos (duas notarizações). Termina com
+   "app e DMG notarizados e com selo; docs/appcast.xml pronto". Não rode de novo depois de um commit: o build
+   do appcast tem de ser o mesmo do app.
 5. `git tag v<versão> && git push origin v<versão>`.
 6. `gh release create v<versão> dist/Dot.dmg --title "Dot <versão>" --notes "<o que mudou>"`. O asset tem de se
-   chamar `Dot.dmg`: o site baixa `releases/latest/download/Dot.dmg` e passa a entregar a versão nova sozinho.
-7. Conferir: `curl -sIL -o /dev/null -w "%{http_code}" https://github.com/JGSimi/dot/releases/latest/download/Dot.dmg`
+   chamar `Dot.dmg`: o site baixa `releases/latest/download/Dot.dmg` e o appcast aponta para
+   `releases/download/v<versão>/Dot.dmg`.
+7. Conferir: `curl -sIL -o /dev/null -w "%{http_code}" https://github.com/JGSimi/dot/releases/download/v<versão>/Dot.dmg`
    dá 200.
+8. Só então commit e push de `docs/appcast.xml` (Pages publica em https://jgsimi.github.io/dot/appcast.xml). É
+   esse push que entrega a versão: os apps instalados checam a cada hora, baixam sozinhos e instalam quando
+   o usuário fecha o Dot. Push do appcast antes do release = download quebrado para todo mundo.
 
 Credenciais: o certificado "Developer ID Application: Joao Simi (PDA9JTMKC5)" fica no Keychain; a notarização usa
 o perfil `dot-notary` do notarytool, também no Keychain (senha de app da conta Apple). Se o perfil sumir ou a senha
@@ -47,6 +55,13 @@ for revogada, o João roda numa janela do terminal fora do Claude Code (com `!` 
 `xcrun notarytool store-credentials dot-notary --apple-id <e-mail da conta Apple> --team-id PDA9JTMKC5`,
 com uma senha de app nova de account.apple.com › Iniciar sessão e segurança › Senhas de app. Nunca pedir a senha
 no chat.
+
+Atualização automática (Sparkle 2, `Updater.swift`): a chave privada EdDSA fica só no Keychain de quem lança
+(nunca no repositório); a pública está em `SUPublicEDKey` no `Resources/Info.plist`. Criada uma vez pelo João com
+`.build/artifacts/sparkle/Sparkle/bin/generate_keys` (mostra a pública); backup com `generate_keys -x <arquivo>`
+guardado fora do Mac. Perder a chave = os apps instalados param de aceitar atualizações. `SUFeedURL` só entra no
+app de distribuição (`release.sh`): o build de desenvolvimento nunca se troca pelo release. O app nunca se relança
+sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Buscar atualizações…" força a checagem).
 - Sempre abrir com `open build/Dot.app`, nunca o binário direto de dentro de uma sessão Claude Code:
   o app herdaria o ambiente da sessão e morreria com o shell.
 
@@ -55,7 +70,17 @@ no chat.
 - **Dot** = uma pasta (projeto). Cada dot tem uma ou mais **sessões** (um terminal com o claude cada).
   Abrir uma pasta que já é dot só leva até ele. Use sempre "dot" e "sessão" na interface.
 - Janela sem barra de título; tudo fica na lateral fina (46px, `SidebarView`): semáforos verticais desenhados
-  à mão (os nativos ficam escondidos), um ícone por dot, `+` (novo dot) e, no rodapé, o botão de arquivos.
+  à mão (os nativos ficam escondidos), um ícone por dot, `+` (novo dot) e, no rodapé, os anéis de uso do plano,
+  localhost, brain e arquivos.
+- **Uso do plano** (`Usage.swift`, `UsageView.swift`): um anel por ferramenta encontrada na máquina (Claude Code,
+  Codex), acima do globo. O arco e o número são a janela de limite mais perto do fim (5 h ou semana); passar o mouse
+  diz qual é e quando renova; clicar abre o painel com todas as janelas. Sem credencial e sem rede.
+  Claude Code: toda sessão nasce com `--settings ~/.dot/claude/settings.json` (refeito a cada abertura por
+  `ClaudeStatusLine.prepare()`), que põe a linha de status em `~/.dot/claude/statusline.sh`. O script guarda o
+  `rate_limits` que o Claude Code entrega (planos Pro/Max, depois da primeira resposta) em
+  `~/Library/Caches/Dot/uso/claude.json` e repassa a entrada à linha de status do usuário (`statusLine` de
+  `~/.claude/settings.json`; a de projeto fica encoberta). Codex: lê `rate_limits` do `.jsonl` mais recente em
+  `$CODEX_HOME/sessions`. Relê a cada 30 s. Outra ferramenta = um `UsageProvider` novo na lista do `UsageMonitor`.
 - Explorador de arquivos próprio (`FileExplorerView` + `FileTree`): escondido por padrão, abre pelo botão de
   pasta ou `⌘B`, desliza entre a lateral e o terminal e mostra a pasta do dot atual. Atualiza sozinho via
   FSEvents quando arquivos mudam; ignora `.git`, `node_modules`, `.build` etc. Duplo clique abre o arquivo
@@ -83,8 +108,9 @@ no chat.
   `⌘1…9` vai para a sessão, `⇧⌘[ / ⇧⌘]` sessão anterior/próxima; `⌘N` (ou `⌘O`) novo dot, `⌃1…9` vai para o
   dot, `⇧⌘W` fecha o dot; `⌘B` arquivos, `⌘L` localhost, `⌥⌘W` fecha a visualização. Segurar `⌘` ou `⌃` mostra os nomes e
   atalhos dos dots. ⌘1…9 e ⌃1…9 são tratados por código de tecla no monitor da janela.
-- **Modo workflow** (`WorkflowView.swift`, `⌘E` ou botão da lateral), inspirado no Freeform: troca a área do
-  terminal por um canvas infinito com grade de pontos de 24 pt (`CanvasStyle`). Gestos (monitor local de eventos):
+- **Modo workflow** (`WorkflowView.swift`), a vista padrão: o app abre no canvas. O botão de expandir no cabeçalho
+  do cartão (ou `⌘E`) deixa a sessão na janela toda, com a barra de sessões; o botão do canto direito da barra
+  (ou `⌘E`) volta ao canvas. Inspirado no Freeform: troca a área do terminal por um canvas infinito com grade de pontos de 24 pt (`CanvasStyle`). Gestos (monitor local de eventos):
   dois dedos movem o canvas (na sessão em foco, rolam o terminal), pinça e ⌘+rolagem dão zoom no cursor, toque
   duplo de dois dedos aproxima a sessão ou enquadra tudo, arrastar o fundo move, clique duplo no fundo enquadra.
   Cada dot é uma área com nome, contagem e "Nova sessão"; cada sessão é um cartão com o terminal funcionando.
@@ -100,7 +126,21 @@ no chat.
   (`isIdleClaudePrompt`); senão fica na fila (`Session.pendingNotices`). Por isso toda sessão nasce com
   `claude --name <pasta>-<n>` (`Session.handle`), o nome que aparece no ListAgents. Para uma ver a outra, o Dot
   grava a tela das sessões conectadas a cada 2 s em `~/Library/Caches/Dot/telas/<nome>.txt` (0600, pasta limpa a
-  cada abertura). Conexões não são salvas entre lançamentos.
+  cada abertura). Conexões não são salvas entre lançamentos. Quando uma sessão manda SendMessage para a outra, a
+  ligação acende na cor do projeto por 1,4 s.
+- **Estado das sessões** (`SessionStatus.swift`): no cabeçalho de cada cartão do canvas, depois do nome. Trabalhando =
+  ponto na cor do projeto respirando + "Trabalhando"; pronta = cabeçalho com fundo suave na cor do projeto + ponto
+  aceso + "Pronta"; pediu permissão, fez pergunta ou falhou = o mesmo em vermelho + "Precisa de você"; parada = nada
+  (sem borda nem faixa no cartão: o João vetou). Vem dos hooks do Claude Code, não do
+  texto do terminal: `SessionStatus.hooks()` entra no mesmo `~/.dot/claude/settings.json` da linha de status
+  (somam-se aos hooks do usuário) e chama `~/.dot/claude/estado.sh <estado>`, que grava o estado no arquivo de
+  `DOT_STATUS_FILE` (variável de cada sessão, id novo por sessão) em `~/Library/Caches/Dot/estado/<pid>/`. O Dot vigia
+  a pasta com kqueue (a mudança chega em poucos ms). Mapa: UserPromptSubmit e PostToolUse = trabalhando; Stop = pronta;
+  PermissionRequest (na hora do diálogo; no modo auto só quando o usuário precisa decidir) e Notification de
+  permissão = vermelho; StopFailure = vermelho; SessionStart/SessionEnd = parada; PostToolUse de SendMessage acende a
+  ligação. Nenhum hook avisa Esc: o Dot trata a tecla (monitor do `KeyRemapper`): Esc em trabalhando ou vermelho =
+  parada; Enter no vermelho = trabalhando. "Pronta" vira "parada" quando o usuário foca a sessão ou aperta uma tecla
+  nela. Sessão fechada apaga o arquivo; pastas de instâncias que já fecharam são apagadas ao abrir.
 - **Localhost** (`LocalhostView.swift`, `⌘L` ou botão do globo acima do brain): painel à direita (no lugar da
   pré-visualização) que lista os servidores locais ativos (`lsof` das portas em escuta do usuário + um GET para só
   ficar quem responde uma página HTML sem erro, um por processo e um por página; a pasta do processo diz de qual
@@ -111,7 +151,7 @@ no chat.
   rodando; abre a página como cartão (mover, redimensionar, foco igual às sessões) ao lado da área do dot do projeto.
   Servidor que para mostra aviso e a página recarrega sozinha quando ele volta. As páginas ficam vivas ao sair e
   voltar ao workflow (`WebPage.open`), não entre lançamentos.
-- **Brain** (`Brain.swift`, `BrainView.swift`, `⌘J` ou botão do cérebro acima do workflow): memória compartilhada
+- **Brain** (`Brain.swift`, `BrainView.swift`, `⌘J` ou botão do cérebro acima dos arquivos): memória compartilhada
   entre todas as sessões. Por baixo, pastas e `.md` em `~/.dot/brain` ligados por `[[nome-da-nota]]`; toda sessão
   nasce com `--add-dir ~/.dot/brain` e `--append-system-prompt` com `~/.dot/brain-sessao.md` (consultar no começo,
   gravar o que for durável, nunca segredos). Na tela: cada pasta de primeiro nível é uma região colorida (paleta
@@ -129,11 +169,17 @@ no chat.
   estivesse pressionado; `--preview <arquivo>` abre um arquivo na visualização; `--snapshot <png>` salva a
   janela em PNG após 4 s (funciona mesmo fora de foco; Quick Look e o fundo do terminal não saem fiéis);
   `--hud` dispara o aviso de troca antes do snapshot; `--hittest` grava quem recebe clique na barra;
-  `--snapshot-delay <s>`; `--workflow` abre no modo workflow; `--localhost` abre o painel de localhost;
+  `--snapshot-delay <s>`; `--expanded` abre com a sessão expandida (sem canvas); `--usage-demo` mostra o uso do plano com números fixos, sem ler credenciais; `--localhost` abre o painel de localhost;
   `--open-page <porta>` abre a página no canvas após 3 s; `--empty` fecha todas as sessões (tela vazia);
   `--canvas-keys` abre o workflow com o canvas no teclado; `--brain` abre no brain; `--brain-root <pasta>`
   usa outro brain (teste); `--brain-open <arquivo>` abre uma nota; `--connect-first-two` conecta as 2 primeiras sessões
-  após 8 s (manda mensagens reais para elas).
+  após 8 s (manda mensagens reais para elas); `--test-workflow` faz as 2 primeiras trocarem mensagem;
+  `--test-states` manda pedidos reais às 3 primeiras sessões (trabalhando, pronta, pergunta) e aceita o diálogo de
+  confiança de pastas de teste; `--test-esc` aperta Esc na 3ª após 40 s; `--status-log <arquivo>` registra cada mudança
+  de estado com o atraso desde o hook; `--snapshots <pasta>` salva um PNG a cada 0,5 s; `--dump-screens <pasta>` grava o
+  texto das sessões a cada 2 s. Para testar com outra instância aberta: `open -n build/Dot.app --args --dir <pasta de
+  teste>` (não use `scripts/run.sh`, que fecha todas as janelas), e apague depois as notas `projetos/<pasta>.md` que
+  ela cria no brain.
   `--dir` sobrescreve os dots salvos: guarde `defaults read dev.joao.dot openDirectories` antes.
 - Com o Stage Manager ligado, o Dot fora de foco vira miniatura e o print sai minúsculo: use `--snapshot`.
 - O `claude` roda dentro do shell de login do usuário (`-zsh -i -c claude`), para PATH/nvm/brew resolverem.
@@ -148,6 +194,8 @@ no chat.
 - `Sources/Dot/AppDelegate.swift`: ciclo de vida, janelas.
 - `Sources/Dot/MainWindowController.swift`: janela, dots e sessões, teclado, ações do menu.
 - `Sources/Dot/SidebarView.swift`: lateral, etiquetas, semáforos, ícone/grade do dot, botões.
+- `Sources/Dot/Usage.swift`, `UsageView.swift`: provedores de uso do plano; anel da lateral e painel.
+- `Sources/Dot/Updater.swift`: atualização automática (Sparkle), ligada só com `SUFeedURL` no Info.plist.
 - `Sources/Dot/FileTree.swift`, `FileExplorerView.swift`, `FileIcons.swift`: árvore vigiada, explorador, ícones.
 - `Sources/Dot/WorkflowView.swift`: canvas, cartões, conectores, ligações. O canvas não desenha na CPU: áreas,
   ligações e guias são camadas e a grade (`GridView`) fica atrás, no tamanho da janela; pinça e toque duplo usam o
@@ -157,5 +205,6 @@ no chat.
 - `Sources/Dot/SessionBarView.swift`: barra de sessões, pílulas e aviso de troca.
 - `Sources/Dot/PreviewView.swift`: pré-visualização. `DotTerminalView.swift`: terminal que aceita arquivos arrastados.
 - `Sources/Dot/Dot.swift`: `Session` (terminal + processo) e `Dot` (pasta + sessões).
+- `Sources/Dot/SessionStatus.swift`: hooks, script e vigia do estado das sessões (barra do cartão no canvas).
 - `Sources/Dot/Shell.swift`: comando e ambiente da sessão.
 - `Sources/Dot/Theme.swift`, `MainMenu.swift`, `KeyRemapper.swift`, `Settings.swift`.

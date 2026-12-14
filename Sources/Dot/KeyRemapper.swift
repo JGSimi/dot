@@ -6,6 +6,7 @@ enum KeyRemapper {
     static func install() -> Any? {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard let terminal = NSApp.keyWindow?.firstResponder as? TerminalView else { return event }
+            (terminal as? DotTerminalView)?.onKeyDown?(event)
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let isReturn = event.keyCode == 36 || event.keyCode == 76
 

@@ -16,8 +16,11 @@ enum Shell {
         let shell = userShell
         let loginName = "-" + (shell as NSString).lastPathComponent  // "-zsh" = shell de login
         let safe = name.replacingOccurrences(of: "'", with: "")
+        // Linha de status do Dot: guarda os limites do plano para a lateral (veja ClaudeStatusLine).
+        let settings = FileManager.default.fileExists(atPath: ClaudeStatusLine.settings.path)
+            ? " --settings '\(ClaudeStatusLine.settings.path)'" : ""
         let script = """
-        claude --name '\(safe)' --add-dir '\(Brain.root.path)' --append-system-prompt "$(cat '\(Brain.sessionPrompt.path)' 2>/dev/null)"
+        claude --name '\(safe)'\(settings) --add-dir '\(Brain.root.path)' --append-system-prompt "$(cat '\(Brain.sessionPrompt.path)' 2>/dev/null)"
         printf '\\n\\033[2m[claude encerrou. Shell aberto nesta pasta; digite claude para voltar]\\033[0m\\n'
         exec \(shell) -l
         """

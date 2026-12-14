@@ -14,10 +14,17 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     private(set) var title = ""
     var needsAttention = false
     private(set) var exited = false
+    /// Id do arquivo de estado (`SessionStatus`); novo a cada sessão, então estado de outra não se mistura.
+    let statusID = UUID().uuidString
+    /// O que o claude está fazendo, segundo os hooks (borda do cartão no canvas).
+    private(set) var activity: SessionActivity = .idle
 
     var onChange: ((Session) -> Void)?
     var onAttention: ((Session) -> Void)?
     var onExit: ((Session) -> Void)?
+    var onActivity: ((Session) -> Void)?
+    /// Esta sessão mandou mensagem (SendMessage) para a sessão com este nome.
+    var onMessage: ((Session, String) -> Void)?
 
     init(directory: URL, handle: String) {
         self.directory = directory
@@ -28,13 +35,16 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
         Theme.apply(to: terminal)
         terminal.optionAsMetaKey = true
         terminal.processDelegate = self
+        terminal.onKeyDown = { [weak self] event in self?.userKey(event) }
     }
 
     /// Chamar depois que o terminal já está na tela com o tamanho certo (o PTY nasce com esse tamanho).
     func start() {
         let cmd = Shell.claudeCommand(name: handle)
+        SessionStatusWatcher.shared.register(self)
+        let env = Shell.environment() + ["DOT_STATUS_FILE=\(SessionStatus.file(for: statusID).path)"]
         terminal.startProcess(executable: cmd.executable, args: cmd.args,
-                              environment: Shell.environment(), execName: cmd.execName,
+                              environment: env, execName: cmd.execName,
                               currentDirectory: directory.path)
     }
 
@@ -52,9 +62,45 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     }
 
     func stop() {
+        SessionStatusWatcher.shared.unregister(self)
         guard !exited else { return }
         exited = true
         terminal.terminate()
+    }
+
+    // MARK: - Estado
+
+    /// `persist`: a mudança veio do Dot (não de um hook) e vai para o arquivo, para o próximo hook partir dela.
+    func setActivity(_ new: SessionActivity, persist: Bool = false, reason: String = "") {
+        guard new != activity else { return }
+        if SessionStatus.debugLog != nil {  // depuração: quando o Dot soube da mudança
+            let mtime = (try? SessionStatus.file(for: statusID).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            let delay = mtime.map { String(format: "%.0f ms depois do arquivo", Date().timeIntervalSince($0) * 1000) } ?? "sem arquivo"
+            SessionStatus.log("\(handle): \(activity.rawValue) -> \(new.rawValue) (\(delay))\(persist ? " pelo Dot: \(reason)" : "")")
+        }
+        activity = new
+        if persist { SessionStatusWatcher.shared.write(new, for: statusID) }
+        onActivity?(self)
+    }
+
+    /// O usuário viu a sessão (focou o cartão ou a janela voltou para ela): "pronta" vira "parada".
+    func acknowledge() {
+        if activity == .ready { setActivity(.idle, persist: true, reason: "foco") }
+    }
+
+    /// Teclas para o claude. Nenhum hook avisa Esc (interromper ou negar permissão) nem a resposta a um diálogo.
+    private func userKey(_ event: NSEvent) {
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let esc = event.keyCode == 53 && mods.isEmpty
+        let enter = (event.keyCode == 36 || event.keyCode == 76) && mods.isEmpty
+        switch activity {
+        case .ready: setActivity(.idle, persist: true, reason: "tecla")
+        case .working where esc: setActivity(.idle, persist: true, reason: "Esc")
+        case .attention where esc: setActivity(.idle, persist: true, reason: "Esc")
+        // Respondeu ao diálogo: aprovado, o PostToolUse confirma; negado, o aviso de prompt parado devolve "pronta".
+        case .attention where enter: setActivity(.working, persist: true, reason: "Enter")
+        default: break
+        }
     }
 
     // MARK: - LocalProcessTerminalViewDelegate
@@ -70,6 +116,8 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         exited = true
+        SessionStatusWatcher.shared.unregister(self)
+        setActivity(.idle)
         onExit?(self)
     }
 

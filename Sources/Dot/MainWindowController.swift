@@ -32,6 +32,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     private static let comfortableTerminalWidth: CGFloat = 560
     private var keyMonitor: Any?
     private var commandTimer: Timer?
+    /// Depois da abertura: um dot aberto na tela vazia volta ao canvas.
+    private var started = false
 
     init(directories: [URL]) {
         let window = NSWindow(
@@ -104,6 +106,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         }
         sessionBar.onClose = { [weak self] s in self?.close(s) }
         sessionBar.onNew = { [weak self] in self?.newSession(nil) }
+        sessionBar.onCanvas = { [weak self] in self?.toggleWorkflow(nil) }
         content.addSubview(sessionBar)
         hud.frame = content.bounds
         hud.autoresizingMask = [.width, .height]
@@ -137,7 +140,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         for dir in directories { addSession(directory: dir, select: false) }
         if let first = dots.first { select(first) }
         layoutPanels(animated: false)
+        _ = UsageMonitor.shared
         let args = CommandLine.arguments
+        // O canvas é a vista padrão; ⌘E ou o botão de expandir do cartão deixam uma sessão na janela toda.
+        if !args.contains("--expanded") {  // depuração: abre com a sessão expandida
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.dots.isEmpty, !self.isWorkflow, !self.isBrain else { return }
+                self.enterWorkflow()
+            }
+        }
+        DispatchQueue.main.async { [weak self] in self?.started = true }
         if let i = args.firstIndex(of: "--preview"), i + 1 < args.count {  // depuração: abre um arquivo na visualização
             let url = URL(fileURLWithPath: (args[i + 1] as NSString).expandingTildeInPath)
             DispatchQueue.main.async { [weak self] in self?.showPreview(url) }
@@ -166,9 +178,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                 self?.workflow?.canvas.openPage(URL(string: "http://localhost:\(port)/")!, near: self?.dots.first)
             }
         }
-        if args.contains("--workflow") {  // depuração: abre direto no modo workflow
-            DispatchQueue.main.async { [weak self] in self?.enterWorkflow() }
-        }
         if args.contains("--test-workflow") {  // depuração: troca real de mensagem, desconectar e sair do modo
             let all = { [weak self] in self?.dots.flatMap { $0.sessions } ?? [] }
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
@@ -180,6 +189,66 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                 self.disconnect(ss[0], ss[1], notify: true)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 130) { [weak self] in self?.exitWorkflow() }
+        }
+        if let i = args.firstIndex(of: "--snapshots"), i + 1 < args.count {  // depuração: um PNG da janela a cada 0,5 s
+            let dir = URL(fileURLWithPath: args[i + 1], isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var n = 0
+            Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let v = self?.window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+                    v.cacheDisplay(in: v.bounds, to: rep)
+                    n += 1
+                    let stamp = Date().formatted(.dateTime.hour().minute().second().secondFraction(.fractional(1)))
+                    try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(String(format: "%04d", n) + " " + stamp + ".png"))
+                }
+            }
+        }
+        if let i = args.firstIndex(of: "--dump-screens"), i + 1 < args.count {  // depuração: texto das sessões numa pasta, a cada 2 s
+            let dir = URL(fileURLWithPath: args[i + 1], isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    for s in self?.dots.flatMap(\.sessions) ?? [] {
+                        try? ("[\(s.activity.rawValue)]\n" + (s.terminal.screenText() ?? "")).write(to: dir.appendingPathComponent("\(s.handle).txt"), atomically: true, encoding: .utf8)
+                    }
+                }
+            }
+        }
+        if args.contains("--test-states") || args.contains("--test-workflow") {
+            // Pastas de teste: aceita o diálogo de confiança (seta em "Yes": Enter; senão, desce a seta).
+            Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    for s in self?.dots.flatMap(\.sessions) ?? [] {
+                        guard let text = s.terminal.screenText(maxLines: 8), text.contains("Yes, add it") || text.contains("Yes, I trust") else { continue }
+                        let onYes = text.components(separatedBy: "\n").contains { $0.contains("❯") && $0.contains("Yes") }
+                        s.terminal.send(txt: onYes ? "\r" : "\u{1b}[B")
+                    }
+                }
+            }
+        }
+        if args.contains("--test-states") {  // depuração: leva as 3 primeiras sessões a trabalhando, pronta e pedindo resposta
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                guard let self else { return }
+                let ss = self.dots.flatMap(\.sessions)
+                let prompts = ["Teste do Dot: escreva aqui um conto de umas 1500 palavras sobre um farol. Não use ferramentas.",
+                               "Teste do Dot: responda só OK.",
+                               "Teste do Dot: use a ferramenta AskUserQuestion para me perguntar se prefiro chá ou café."]
+                for (s, p) in zip(ss, prompts) { self.enqueueNotice(p, to: s) }
+            }
+        }
+        if args.contains("--test-esc") {  // depuração: 40 s depois, foca a 3ª sessão e aperta Esc nela (o Dot volta a "parada")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 40) { [weak self] in
+                guard let self, let w = self.window else { return }
+                let ss = self.dots.flatMap(\.sessions)
+                guard ss.count >= 3 else { return }
+                self.workflowFocus(ss[2])
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: w.windowNumber, context: nil, characters: "\u{1b}",
+                                                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) { NSApp.postEvent(e, atStart: false) }
+                }
+            }
         }
         if args.contains("--connect-first-two") {  // depuração: conecta as duas primeiras sessões
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
@@ -274,6 +343,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             self.workflowFocus(s)
         }
         s.onExit = { [weak self] s in self?.remove(s) }
+        s.onActivity = { [weak self] s in self?.workflow?.canvas.activityChanged(s) }
+        s.onMessage = { [weak self] s, to in
+            guard let self, let other = self.dots.flatMap(\.sessions).first(where: { $0.handle == to }) else { return }
+            self.workflow?.canvas.flashConnection(from: s, to: other)
+        }
         s.onAttention = { [weak self] s in
             guard let self else { return }
             if s !== self.currentSession || !(self.window?.isKeyWindow ?? false) { s.needsAttention = true }
@@ -285,6 +359,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         s.start()
         if shouldSelect { select(s, in: dot, feedback: true) } else { refresh() }
         save()
+        // Saindo da tela vazia: volta para o canvas, a vista padrão.
+        if started && dots.count == 1 && dot.sessions.count == 1 && !isWorkflow && !isBrain { enterWorkflow() }
     }
 
     /// Nome curto e único: pasta em minúsculas sem acentos/espaços + número (`dot-1`, `meu-app-2`).
@@ -313,6 +389,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         currentDot = dot
         dot.current = session
         session.needsAttention = false
+        session.acknowledge()
         if !isWorkflow {
             for d in dots { for s in d.sessions { s.terminal.isHidden = (s !== session) } }
         }
@@ -385,7 +462,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         if dots.isEmpty { emptyState.setRecent(Settings.lastDirectory); window?.makeFirstResponder(nil) }
         sidebar.reload(dots: dots, current: currentDot)
         sessionBar.reload(dot: currentDot)
-        sidebar.workflowOn = isWorkflow
         sidebar.brainOn = isBrain
         sidebar.localhostOn = localhostOpen
         if localhostOpen {
@@ -451,7 +527,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         guard let root = window?.contentView else { return }
         let w = root.bounds.width, h = root.bounds.height
         let left = explorerVisible ? SidebarView.width + FileExplorerView.width : SidebarView.width
-        let showPreview = currentDot?.previewURL != nil && !isWorkflow && !isBrain && !localhostOpen
+        let showPreview = currentDot?.previewURL != nil && !isBrain && !localhostOpen
         let maxPreview = max(PreviewView.minWidth, w - left - Self.minTerminalWidth)
         previewWidth = min(max(previewWidth, PreviewView.minWidth), maxPreview)
         localhostWidth = min(max(localhostWidth, LocalhostView.minWidth), max(LocalhostView.minWidth, w - left - Self.minTerminalWidth))
@@ -533,7 +609,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     // MARK: - Pré-visualização
 
     func showPreview(_ url: URL) {
-        if isWorkflow { NSWorkspace.shared.open(url); return }
         if localhostOpen { closeLocalhost(animated: false) }
         guard let d = currentDot else { return }
         let wasOpen = d.previewURL != nil
@@ -611,7 +686,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     }
 
     private func enterWorkflow() {
-        if currentDot?.previewURL != nil { closePreview(nil) }
         let w = WorkflowView(frame: content.bounds)
         w.autoresizingMask = [.width, .height]
         w.host = self
@@ -657,6 +731,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     func workflowDisconnect(_ a: Session, _ b: Session) { disconnect(a, b, notify: true) }
     func workflowClose(_ session: Session) { close(session) }
     func workflowNewSession(in dot: Dot) { addSession(directory: dot.directory) }
+
+    func workflowExpand(_ session: Session) {
+        workflowFocus(session)
+        exitWorkflow()
+    }
 
     // MARK: - Conexões entre sessões
 

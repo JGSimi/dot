@@ -8,10 +8,13 @@ final class SessionBarView: NSView {
     var onSelect: ((Session) -> Void)?
     var onClose: ((Session) -> Void)?
     var onNew: (() -> Void)?
+    var onCanvas: (() -> Void)?
 
     private let dotLabel = NSTextField(labelWithString: "")
     private var pills: [SessionPill] = []
     private let addButton = HeaderButton(symbol: "plus", label: "Nova sessão (⌘T)")
+    /// Canto direito: volta ao canvas (a sessão expandida encolhe de volta ao cartão).
+    private let canvasButton = HeaderButton(symbol: "arrow.down.right.and.arrow.up.left", label: "Voltar ao canvas (⌘E)")
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { true }
@@ -24,6 +27,8 @@ final class SessionBarView: NSView {
         addSubview(dotLabel)
         addButton.action = { [weak self] in self?.onNew?() }
         addSubview(addButton)
+        canvasButton.action = { [weak self] in self?.onCanvas?() }
+        addSubview(canvasButton)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -52,7 +57,8 @@ final class SessionBarView: NSView {
         let labelW = min(dotLabel.frame.width, 180)
         dotLabel.frame = NSRect(x: 14, y: y + (h - dotLabel.frame.height) / 2, width: labelW, height: dotLabel.frame.height)
         var x = dotLabel.frame.maxX + 12
-        let available = bounds.width - x - 44
+        canvasButton.frame = NSRect(x: bounds.width - h - 10, y: y, width: h, height: h)
+        let available = canvasButton.frame.minX - x - 44
         let natural = pills.map { $0.naturalWidth }
         let total = natural.reduce(0, +) + CGFloat(max(0, pills.count - 1)) * 4
         let scale = total > available ? max(0.3, available / total) : 1

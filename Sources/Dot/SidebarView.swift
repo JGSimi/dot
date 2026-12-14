@@ -7,7 +7,8 @@ struct NameTag {
     let shortcut: String?
 }
 
-/// Lateral: semáforos no topo, um ícone por dot, "+" para novo dot e o botão de arquivos no rodapé.
+/// Lateral: semáforos no topo, um ícone por dot, "+" para novo dot; no rodapé, o uso do plano das ferramentas
+/// (um anel por ferramenta), localhost, brain e arquivos.
 /// Sem textos fixos: os nomes só aparecem ao passar o mouse ou segurando ⌘.
 final class SidebarView: NSView {
     static let width: CGFloat = 46
@@ -19,14 +20,15 @@ final class SidebarView: NSView {
     private var items: [DotItemView] = []
     private let addButton = IconButton(symbol: "plus", label: "Novo dot", shortcut: "⌘N")
     private let finderButton = IconButton(symbol: "folder", label: "Arquivos", shortcut: "⌘B")
-    private let workflowButton = IconButton(symbol: "point.3.connected.trianglepath.dotted", label: "Modo workflow", shortcut: "⌘E")
-    var workflowOn = false { didSet { workflowButton.isOn = workflowOn } }
     private let brainButton = IconButton(symbol: "brain", label: "Brain", shortcut: "⌘J")
     var brainOn = false { didSet { brainButton.isOn = brainOn } }
     private let localhostButton = IconButton(symbol: "globe", label: "Localhost", shortcut: "⌘L")
     var localhostOn = false { didSet { localhostButton.isOn = localhostOn } }
     var explorerOpen = false { didSet { finderButton.isOn = explorerOpen } }
     private var hovered: NSView?
+    private var usageTiles: [UsageTile] = []
+    private let usagePopover = UsagePopover()
+    private var usageObserver: Any?
 
     var commandHeld = false {
         didSet {
@@ -46,13 +48,32 @@ final class SidebarView: NSView {
         addSubview(lights)
         addButton.action = { [weak self] in self?.controller?.newDot(nil) }
         finderButton.action = { [weak self] in self?.controller?.toggleExplorer(nil) }
-        workflowButton.action = { [weak self] in self?.controller?.toggleWorkflow(nil) }
         brainButton.action = { [weak self] in self?.controller?.toggleBrain(nil) }
         localhostButton.action = { [weak self] in self?.controller?.toggleLocalhost(nil) }
-        for b in [addButton, finderButton, workflowButton, brainButton, localhostButton] {
+        for b in [addButton, finderButton, brainButton, localhostButton] {
             b.onHover = { [weak self] view, inside in self?.setHovered(view, inside) }
             addSubview(b)
         }
+        usageObserver = NotificationCenter.default.addObserver(forName: UsageMonitor.didChange, object: nil, queue: .main) { [weak self] _ in
+            self?.reloadUsage()
+        }
+        reloadUsage()
+    }
+
+    /// Um anel por ferramenta encontrada (Claude Code, Codex...).
+    private func reloadUsage() {
+        let reports = UsageMonitor.shared.reports
+        while usageTiles.count > reports.count { usageTiles.removeLast().removeFromSuperview() }
+        while usageTiles.count < reports.count {
+            let t = UsageTile()
+            t.onHover = { [weak self] view, inside in self?.setHovered(view, inside) }
+            t.onClick = { [weak self] tile in self?.usagePopover.toggle(from: tile) }
+            addSubview(t)
+            usageTiles.append(t)
+        }
+        for (t, r) in zip(usageTiles, reports) { t.update(r) }
+        needsLayout = true
+        publishTags()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -93,6 +114,10 @@ final class SidebarView: NSView {
             let title = n > 1 ? "\(d.name) · \(n) sessões" : d.name
             return NameTag(anchor: item.frame, title: title, shortcut: item.index <= 9 ? "⌃\(item.index)" : nil)
         }
+        if let u = view as? UsageTile {
+            let (title, detail) = u.tagText
+            return NameTag(anchor: u.frame, title: title, shortcut: detail)
+        }
         if let b = view as? IconButton {
             return NameTag(anchor: b.frame, title: b.label, shortcut: b.shortcut)
         }
@@ -103,7 +128,7 @@ final class SidebarView: NSView {
         var tags: [NameTag] = []
         if commandHeld {
             // Segurando ⌘ ou ⌃: o nome e o atalho de tudo na lateral, dots e botões.
-            tags = (items + [addButton, localhostButton, brainButton, workflowButton, finderButton]).compactMap { tag(for: $0) }
+            tags = (items + [addButton] + usageTiles + [localhostButton, brainButton, finderButton]).compactMap { tag(for: $0) }
         } else if let h = hovered, h.superview === self, let t = tag(for: h) {
             tags = [t]
         }
@@ -123,9 +148,15 @@ final class SidebarView: NSView {
         addButton.frame = NSRect(x: (w - DotItemView.side) / 2, y: y, width: DotItemView.side, height: DotItemView.side)
         finderButton.frame = NSRect(x: (w - DotItemView.side) / 2, y: bounds.height - DotItemView.side - 12,
                                     width: DotItemView.side, height: DotItemView.side)
-        workflowButton.frame = finderButton.frame.offsetBy(dx: 0, dy: -(DotItemView.side + 6))
-        brainButton.frame = workflowButton.frame.offsetBy(dx: 0, dy: -(DotItemView.side + 6))
+        brainButton.frame = finderButton.frame.offsetBy(dx: 0, dy: -(DotItemView.side + 6))
         localhostButton.frame = brainButton.frame.offsetBy(dx: 0, dy: -(DotItemView.side + 6))
+        // Uso do plano logo acima, com um respiro que separa os anéis dos botões.
+        var uy = localhostButton.frame.minY - 10
+        for t in usageTiles.reversed() {
+            uy -= DotItemView.side
+            t.frame = NSRect(x: (w - DotItemView.side) / 2, y: uy, width: DotItemView.side, height: DotItemView.side)
+            uy -= 4
+        }
     }
 }
 

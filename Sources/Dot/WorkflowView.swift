@@ -18,6 +18,8 @@ protocol WorkflowHost: AnyObject {
     func workflowDisconnect(_ a: Session, _ b: Session)
     func workflowClose(_ session: Session)
     func workflowNewSession(in dot: Dot)
+    /// Sai do canvas com a sessão ocupando a janela toda.
+    func workflowExpand(_ session: Session)
 }
 
 /// Medidas e cores do canvas (inspirado no Freeform: grade, guias amarelas, pontos azuis de conexão).
@@ -90,7 +92,7 @@ final class WorkflowView: NSView {
         // Ações no alto à direita, com nome.
         let arrange = TextButton(symbol: "rectangle.3.group", title: "Organizar")
         arrange.action = { [weak self] in self?.arrange(animated: true) }
-        let fit = TextButton(symbol: "arrow.up.left.and.arrow.down.right", title: "Ver tudo")
+        let fit = TextButton(symbol: "viewfinder", title: "Ver tudo")
         fit.action = { [weak self] in self?.fitAll(animated: true) }
         localhostButton.action = { [weak self] in self?.showServersMenu() }
         localhostButton.isHidden = true
@@ -925,6 +927,34 @@ final class WorkflowCanvas: NSView {
         return nil
     }
 
+    // MARK: Estado das sessões
+
+    /// O hook avisou que a sessão mudou de estado: só o cartão dela se redesenha.
+    func activityChanged(_ s: Session) { cards[ObjectIdentifier(s)]?.applyActivity(animated: true) }
+
+    /// Uma sessão mandou mensagem para a outra: a ligação entre elas acende por um instante.
+    func flashConnection(from a: Session, to b: Session) {
+        guard let i = connections.firstIndex(where: { $0.same(a, b) }), i < wireShapes.count,
+              let dot = dots.first(where: { $0.sessions.contains { $0 === a } }) else { return }
+        let color = Theme.accent(for: dot.name).cgColor
+        let base = NSColor(white: 1, alpha: 0.55).cgColor
+        for (layer, key) in [(wireShapes[i], "strokeColor"), (wireEnds[i], "fillColor")] {
+            let anim = CAKeyframeAnimation(keyPath: key)
+            anim.values = [base, color, color, base]
+            anim.keyTimes = [0, 0.12, 0.45, 1]
+            anim.duration = 1.4
+            anim.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .linear),
+                                    CAMediaTimingFunction(name: .easeInEaseOut)]
+            layer.add(anim, forKey: "flash")
+        }
+        let width = CAKeyframeAnimation(keyPath: "lineWidth")
+        width.values = [2.5, 4, 4, 2.5]
+        width.keyTimes = [0, 0.12, 0.45, 1]
+        width.duration = 1.4
+        wireShapes[i].add(width, forKey: "flashWidth")
+        SessionStatus.log("ligação acesa: \(a.handle) -> \(b.handle)")
+    }
+
     // MARK: Ligação em andamento
 
     func beginLink(from card: SessionCard, side: Side?, byClick: Bool) {
@@ -1256,10 +1286,16 @@ final class SessionCard: CanvasCard {
     private let titleLabel = NSTextField(labelWithString: "")
     private let linkButton = HeaderButton(symbol: "link", label: "Conectar a outra sessão")
     private let closeButton = HeaderButton(symbol: "xmark", label: "Fechar sessão")
+    private let expandButton = HeaderButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Expandir sessão (⌘E)")
     private let body = FlippedView()
     private let resizer = CardResizer()
     /// Por cima do terminal quando a sessão não está em foco: o clique só foca, nada chega ao terminal.
     private let shield = CardShield()
+    /// Estado no cabeçalho: ponto + palavra; pronta e "precisa de você" pintam o cabeçalho com um fundo suave.
+    private let stateDot = CALayer()
+    private let stateLabel = NSTextField(labelWithString: "")
+    private var accent = NSColor.white
+    private var shownActivity: SessionActivity?
 
     override func focusCard() {
         canvas?.focusPage(nil)
@@ -1290,6 +1326,11 @@ final class SessionCard: CanvasCard {
         header.layer?.backgroundColor = NSColor(white: 1, alpha: 0.04).cgColor
         header.card = self
         container.addSubview(header)
+        stateDot.isHidden = true
+        header.layer?.addSublayer(stateDot)
+        stateLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        stateLabel.isHidden = true
+        header.addSubview(stateLabel)
         chip.cornerRadius = Radius.chip
         chip.cornerCurve = .continuous
         header.layer?.addSublayer(chip)
@@ -1308,6 +1349,11 @@ final class SessionCard: CanvasCard {
             guard let self else { return }
             self.canvas?.workflow?.host?.workflowClose(self.session)
         }
+        expandButton.action = { [weak self] in
+            guard let self else { return }
+            self.canvas?.workflow?.host?.workflowExpand(self.session)
+        }
+        header.addSubview(expandButton)
         header.addSubview(linkButton)
         header.addSubview(closeButton)
 
@@ -1337,6 +1383,8 @@ final class SessionCard: CanvasCard {
         self.focused = focused
         shield.isHidden = focused
         chip.backgroundColor = Theme.accent(for: dot.name).cgColor
+        if accent != Theme.accent(for: dot.name) { accent = Theme.accent(for: dot.name); shownActivity = nil }
+        applyActivity(animated: false)
         handleLabel.stringValue = session.handle
         titleLabel.stringValue = session.taskTitle ?? ""
         container.layer?.borderColor = focused ? CanvasStyle.blue.cgColor : NSColor(white: 1, alpha: 0.08).cgColor
@@ -1357,12 +1405,23 @@ final class SessionCard: CanvasCard {
         CATransaction.commit()
         handleLabel.sizeToFit()
         handleLabel.frame.origin = NSPoint(x: 32, y: (hh - handleLabel.frame.height) / 2)
-        closeButton.frame = NSRect(x: w - 32, y: (hh - 26) / 2, width: 26, height: 26)
+        // Expandir fica no canto; fechar fica longe dele, para um não ser clicado no lugar do outro.
+        expandButton.frame = NSRect(x: w - 32, y: (hh - 26) / 2, width: 26, height: 26)
         linkButton.frame = NSRect(x: w - 60, y: (hh - 26) / 2, width: 26, height: 26)
-        let tx = handleLabel.frame.maxX + 8
+        closeButton.frame = NSRect(x: w - 88, y: (hh - 26) / 2, width: 26, height: 26)
+        var tx = handleLabel.frame.maxX + 12
+        if !stateLabel.isHidden {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            stateDot.frame = CGRect(x: tx, y: (hh - 7) / 2, width: 7, height: 7)
+            stateDot.cornerRadius = Radius.pill(7)
+            CATransaction.commit()
+            stateLabel.sizeToFit()
+            stateLabel.frame.origin = NSPoint(x: tx + 7 + 6, y: (hh - stateLabel.frame.height) / 2)
+            tx = stateLabel.frame.maxX + 12
+        }
         titleLabel.sizeToFit()
         titleLabel.frame = NSRect(x: tx, y: (hh - titleLabel.frame.height) / 2,
-                                  width: max(0, linkButton.frame.minX - 8 - tx), height: titleLabel.frame.height)
+                                  width: max(0, closeButton.frame.minX - 8 - tx), height: titleLabel.frame.height)
         body.frame = NSRect(x: 0, y: hh, width: w, height: bounds.height - hh)
         session.terminal.frame = body.bounds.insetBy(dx: 10, dy: 6)
         shield.frame = body.frame
@@ -1370,6 +1429,57 @@ final class SessionCard: CanvasCard {
     }
 
     override func mouseDown(with event: NSEvent) { focusCard() }
+
+    // MARK: Estado
+
+    static let attentionRed = NSColor(srgbRed: 1.0, green: 0.30, blue: 0.27, alpha: 1)
+
+    /// Trabalhando: ponto na cor do projeto respirando + "Trabalhando". Pronta: cabeçalho com fundo suave na cor do
+    /// projeto + ponto aceso + "Pronta". Precisa de você: o mesmo em vermelho. Parada: nada.
+    func applyActivity(animated: Bool) {
+        let a = session.activity
+        guard a != shownActivity else { return }
+        shownActivity = a
+        let color: NSColor = a == .attention ? Self.attentionRed : accent
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(animated ? 0.3 : 0)
+        if !animated { CATransaction.setDisableActions(true) }
+        stateDot.backgroundColor = color.cgColor
+        let fill: NSColor? = a == .ready ? accent.withAlphaComponent(0.16) : a == .attention ? Self.attentionRed.withAlphaComponent(0.18) : nil
+        header.layer?.backgroundColor = (fill ?? NSColor(white: 1, alpha: 0.04)).cgColor
+        CATransaction.commit()
+        stateDot.removeAnimation(forKey: "breathe")
+        stateDot.isHidden = a == .idle
+        stateLabel.isHidden = a == .idle
+        switch a {
+        case .idle: stateLabel.stringValue = ""
+        case .working: stateLabel.stringValue = "Trabalhando"
+        case .ready: stateLabel.stringValue = "Pronta"
+        case .attention: stateLabel.stringValue = "Precisa de você"
+        }
+        stateLabel.textColor = a == .working ? Theme.textSecondary : Theme.textPrimary
+        if a == .working { addBreathing() }
+        needsLayout = true
+    }
+
+    /// Respiração de 2 s no ponto (1 s indo, 1 s voltando), sem piscar.
+    private func addBreathing() {
+        let anim = CABasicAnimation(keyPath: "opacity")
+        anim.fromValue = 1
+        anim.toValue = 0.25
+        anim.duration = 1
+        anim.autoreverses = true
+        anim.repeatCount = .infinity
+        anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        anim.isRemovedOnCompletion = false
+        stateDot.add(anim, forKey: "breathe")
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // O Core Animation tira as animações quando a camada sai da tela.
+        if window != nil && session.activity == .working { addBreathing() }
+    }
 }
 
 /// Camada sobre o terminal de uma sessão fora de foco: clicar foca a sessão (sem mandar o clique ao terminal).

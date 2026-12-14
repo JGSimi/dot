@@ -5,9 +5,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var keyMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Updater.shared.start()
         NSApp.mainMenu = MainMenu.build()
         keyMonitor = KeyRemapper.install()
         Brain.prepare()
+        SessionStatus.prepare()
+        ClaudeStatusLine.prepare()
         openWindow(directories: Settings.initialDirectories())
         NSApp.activate(ignoringOtherApps: true)
     }

@@ -7,6 +7,8 @@ final class DotTerminalView: LocalProcessTerminalView {
     var baseDirectory: URL?
     /// Clique dentro do terminal (no modo workflow, torna esta sessão a atual).
     var onClick: (() -> Void)?
+    /// Tecla apertada com este terminal em foco (vem do monitor de teclado: o SwiftTerm manda as teclas direto ao processo).
+    var onKeyDown: ((NSEvent) -> Void)?
     private let dropHighlight = CALayer()
 
     override func mouseDown(with event: NSEvent) {
