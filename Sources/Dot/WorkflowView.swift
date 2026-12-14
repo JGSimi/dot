@@ -46,6 +46,8 @@ final class WorkflowView: NSView {
     private let tipLabel = NSTextField(labelWithString: "")
     private var monitor: Any?
     private var didInitialFit = false
+    /// Destino da rolagem decidido no começo do gesto e mantido até o fim da inércia.
+    private var scrollToCard = false
     private let localhostButton = TextButton(symbol: "globe", title: "Abrir localhost")
     private var servers: [LocalServer] = []
     private var serverTimer: Timer?
@@ -182,8 +184,11 @@ final class WorkflowView: NSView {
                 zoom(to: scroll.magnification * (1 + d), at: p, animated: false)
                 return nil
             }
-            // Na sessão em foco, a rolagem é do terminal; no resto, move o canvas.
-            if let c = card, c.focused, !c.headerFrame.contains(p) { return e }
+            // Na sessão em foco, a rolagem é do terminal; no resto, move o canvas. Decidido no começo do gesto:
+            // se o cartão passar sob o cursor no meio do movimento, o canvas continua andando.
+            let starting = e.phase == .began || (e.phase.isEmpty && e.momentumPhase.isEmpty)
+            if starting { scrollToCard = card.map { $0.focused && !$0.headerFrame.contains(p) } ?? false }
+            if scrollToCard { return e }
             scroll.scrollWheel(with: e)
             return nil
         default:
@@ -362,7 +367,13 @@ final class WorkflowView: NSView {
     private func showServersMenu() {
         if servers.count == 1 { canvas.openPage(servers[0].url, near: dot(for: servers[0])); return }
         let menu = NSMenu()
-        for s in servers {
+        // Projetos abertos no Dot primeiro (o dot atual no topo), depois o resto.
+        let current = host?.currentSession.flatMap { s in host?.dots.first { $0.sessions.contains { $0 === s } } }
+        func rank(_ s: LocalServer) -> Int { let d = dot(for: s); return d == nil ? 2 : (d === current ? 0 : 1) }
+        var last: Int?
+        for s in servers.sorted(by: { rank($0) != rank($1) ? rank($0) < rank($1) : $0.port < $1.port }) {
+            if let l = last, l != rank(s) { menu.addItem(.separator()) }
+            last = rank(s)
             let d = dot(for: s)
             var title = s.title ?? "localhost:\(s.port)"
             if s.title != nil { title += "  ·  localhost:\(s.port)" }
@@ -430,6 +441,7 @@ final class WorkflowCanvas: NSView {
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
     override var wantsUpdateLayer: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -508,7 +520,7 @@ final class WorkflowCanvas: NSView {
                 }()
                 card.adoptTerminal()
                 let linked = connections.filter { $0.involves(s) }.map { $0.other(s).handle }
-                card.update(dot: dot, number: i + 1, focused: s === current && focusedPage == nil, linkedTo: linked)
+                card.update(dot: dot, number: i + 1, focused: s === current && focusedPage == nil && !nothingFocused, linkedTo: linked)
                 if let f = s.canvasFrame, card.frame != f { card.frame = f }
             }
         }
@@ -562,6 +574,7 @@ final class WorkflowCanvas: NSView {
     /// nil: nenhuma página em foco (a sessão atual volta a ficar em foco).
     func focusPage(_ card: WebCard?) {
         focusedPage = card
+        if card != nil { nothingFocused = false }
         for p in WebPage.open { p.card.setFocused(p.card === card) }
         if card != nil { workflow?.reload() }
     }
@@ -574,6 +587,17 @@ final class WorkflowCanvas: NSView {
             p.frame = NSRect(origin: NSPoint(x: x, y: y), size: p.frame.size)
             y = CanvasStyle.snap(p.frame.maxY + g * 4)
         }
+    }
+
+    /// Clique no fundo: nenhum cartão em foco, a rolagem passa a mover o canvas em qualquer lugar.
+    private(set) var nothingFocused = false
+    func clearNothingFocused() { nothingFocused = false }
+    func unfocusAll() {
+        guard !nothingFocused || focusedPage != nil else { return }
+        nothingFocused = true
+        focusPage(nil)
+        window?.makeFirstResponder(self)
+        workflow?.reload()
     }
 
     func anyCard(at p: NSPoint) -> CanvasCard? {
@@ -910,6 +934,7 @@ final class WorkflowCanvas: NSView {
             return
         }
         if event.clickCount == 2 { workflow?.fitAll(animated: true); return }
+        unfocusAll()
         beginPan(event)
     }
 
@@ -1151,6 +1176,7 @@ final class SessionCard: CanvasCard {
 
     override func focusCard() {
         canvas?.focusPage(nil)
+        canvas?.clearNothingFocused()
         canvas?.workflow?.host?.workflowFocus(session)
         canvas?.workflow?.reload()
     }

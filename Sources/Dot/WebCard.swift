@@ -47,7 +47,7 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
     init(page: WebPage) {
         self.page = page
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = WebCard.dataStore
         web = WKWebView(frame: .zero, configuration: config)
         super.init(frame: page.frame)
         wantsLayer = true
@@ -108,6 +108,7 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     override func focusCard() { canvas?.focusPage(self) }
+    static let dataStore = WKWebsiteDataStore.default()
     override func frameDidChange() { page.frame = frame }
 
     func setFocused(_ f: Bool) {
@@ -152,7 +153,8 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
     // MARK: Navegação: só endereços locais
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if LocalServers.isLocal(action.request.url) { decisionHandler(.allow); return }
+        // Só a página principal fica no localhost; quadros embutidos (login, pagamento, mapa) carregam normalmente.
+        if LocalServers.isLocal(action.request.url) || !(action.targetFrame?.isMainFrame ?? true) { decisionHandler(.allow); return }
         if let u = action.request.url, action.targetFrame?.isMainFrame ?? true { NSWorkspace.shared.open(u) }
         decisionHandler(.cancel)
     }

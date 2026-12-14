@@ -16,6 +16,8 @@ struct LocalServer: Equatable {
 enum LocalServers {
     private static let ignored: Set<String> = ["ControlCe", "ControlCenter", "rapportd", "Dot", "sharingd", "identitys", "Spotify"]
     private static let queue = DispatchQueue(label: "dot.localhost", qos: .userInitiated)
+    /// Resultado do GET por (porta, processo): cada servidor recebe um pedido só, não um a cada varredura.
+    private static var probed: [String: (http: Bool, title: String?)] = [:]
 
     static func scan(completion: @escaping ([LocalServer]) -> Void) {
         queue.async {
@@ -49,15 +51,24 @@ enum LocalServers {
             let lock = NSLock()
             var servers: [LocalServer] = []
             for (port, p) in found {
+                if let known = probed["\(port):\(p.pid)"] {
+                    if known.http { servers.append(LocalServer(port: port, pid: p.pid, command: p.cmd, directory: dirs[p.pid], title: known.title)) }
+                    continue
+                }
                 group.enter()
                 var req = URLRequest(url: URL(string: "http://localhost:\(port)/")!, timeoutInterval: 1.2)
                 req.setValue("text/html", forHTTPHeaderField: "Accept")
-                URLSession.shared.dataTask(with: req) { data, response, _ in
+                URLSession.shared.dataTask(with: req) { data, response, error in
                     defer { group.leave() }
-                    guard response is HTTPURLResponse else { return }
+                    let key = "\(port):\(p.pid)"
+                    guard response is HTTPURLResponse else {
+                        // Sem resposta por tempo esgotado pode ser servidor subindo: tenta de novo na próxima.
+                        if (error as NSError?)?.code != NSURLErrorTimedOut { lock.lock(); probed[key] = (false, nil); lock.unlock() }
+                        return
+                    }
                     let html = data.map { String(decoding: $0.prefix(65_536), as: UTF8.self) } ?? ""
                     let s = LocalServer(port: port, pid: p.pid, command: p.cmd, directory: dirs[p.pid], title: title(in: html))
-                    lock.lock(); servers.append(s); lock.unlock()
+                    lock.lock(); servers.append(s); probed[key] = (true, s.title); lock.unlock()
                 }.resume()
             }
             group.wait()
@@ -178,6 +189,7 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
         for v in [backButton, address, reloadButton, externalButton, closeButton] as [NSView] { header.addSubview(v) }
 
         listScroll.drawsBackground = false
+        listScroll.automaticallyAdjustsContentInsets = false
         listScroll.hasVerticalScroller = true
         listScroll.autohidesScrollers = true
         listScroll.documentView = list
@@ -305,7 +317,7 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
 
     private func makeWeb() -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = WebCard.dataStore
         let w = WKWebView(frame: .zero, configuration: config)
         w.navigationDelegate = self
         w.uiDelegate = self
@@ -345,7 +357,7 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         // Só endereços locais abrem aqui; o resto vai para o navegador padrão.
-        if LocalServers.isLocal(action.request.url) { decisionHandler(.allow); return }
+        if LocalServers.isLocal(action.request.url) || !(action.targetFrame?.isMainFrame ?? true) { decisionHandler(.allow); return }
         if let u = action.request.url, action.targetFrame?.isMainFrame ?? true { NSWorkspace.shared.open(u) }
         decisionHandler(.cancel)
     }
@@ -481,6 +493,7 @@ final class ServerRow: HoverView {
         setAccessibilityRole(.button)
         self.chevron = chevron
         self.labels = [title, detail]
+        refreshHighlight()
     }
 
     private var chevron: NSImageView?
