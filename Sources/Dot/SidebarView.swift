@@ -1,0 +1,523 @@
+import AppKit
+
+/// Etiqueta de nome que flutua à direita da lateral (passar o mouse ou segurar ⌘).
+struct NameTag {
+    let anchor: NSRect      // no sistema da lateral
+    let title: String
+    let shortcut: String?
+}
+
+/// Lateral: semáforos no topo, um ícone por dot, "+" para novo dot e o botão de arquivos no rodapé.
+/// Sem textos fixos: os nomes só aparecem ao passar o mouse ou segurando ⌘.
+final class SidebarView: NSView {
+    static let width: CGFloat = 46
+
+    weak var controller: MainWindowController?
+    var onTagsChanged: (([NameTag]) -> Void)?
+
+    private let lights = TrafficLightsView()
+    private var items: [DotItemView] = []
+    private let addButton = IconButton(symbol: "plus", label: "Novo dot", shortcut: "⌘N")
+    private let finderButton = IconButton(symbol: "folder", label: "Arquivos", shortcut: "⌘B")
+    private let workflowButton = IconButton(symbol: "point.3.connected.trianglepath.dotted", label: "Modo workflow", shortcut: "⌘E")
+    var workflowOn = false { didSet { workflowButton.isOn = workflowOn } }
+    private let brainButton = IconButton(symbol: "brain", label: "Brain", shortcut: "⌘J")
+    var brainOn = false { didSet { brainButton.isOn = brainOn } }
+    private let localhostButton = IconButton(symbol: "globe", label: "Localhost", shortcut: "⌘L")
+    var localhostOn = false { didSet { localhostButton.isOn = localhostOn } }
+    var explorerOpen = false { didSet { finderButton.isOn = explorerOpen } }
+    private var hovered: NSView?
+
+    var commandHeld = false {
+        didSet {
+            guard oldValue != commandHeld else { return }
+            publishTags()
+        }
+    }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = Theme.sidebar.cgColor
+
+        addSubview(lights)
+        addButton.action = { [weak self] in self?.controller?.newDot(nil) }
+        finderButton.action = { [weak self] in self?.controller?.toggleExplorer(nil) }
+        workflowButton.action = { [weak self] in self?.controller?.toggleWorkflow(nil) }
+        brainButton.action = { [weak self] in self?.controller?.toggleBrain(nil) }
+        localhostButton.action = { [weak self] in self?.controller?.toggleLocalhost(nil) }
+        for b in [addButton, finderButton, workflowButton, brainButton, localhostButton] {
+            b.onHover = { [weak self] view, inside in self?.setHovered(view, inside) }
+            addSubview(b)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func reload(dots: [Dot], current: Dot?) {
+        while items.count > dots.count { items.removeLast().removeFromSuperview() }
+        while items.count < dots.count {
+            let v = DotItemView()
+            v.onSelect = { [weak self] d in self?.controller?.select(d, feedback: true) }
+            v.onClose = { [weak self] d in self?.controller?.close(d) }
+            v.onNewSession = { [weak self] d in
+                self?.controller?.select(d)
+                self?.controller?.newSession(nil)
+            }
+            v.onSelectSession = { [weak self] d, s in self?.controller?.select(s, in: d, feedback: true) }
+            v.onHover = { [weak self] view, inside in self?.setHovered(view, inside) }
+            addSubview(v)
+            items.append(v)
+        }
+        for (i, (item, d)) in zip(items, dots).enumerated() {
+            item.update(dot: d, index: i + 1, selected: d === current, showNumbers: false)
+        }
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        publishTags()
+    }
+
+    func windowKeyChanged() { lights.needsDisplay = true }
+
+    private func setHovered(_ view: NSView, _ inside: Bool) {
+        if inside { hovered = view } else if hovered === view { hovered = nil }
+        publishTags()
+    }
+
+    private func tag(for view: NSView) -> NameTag? {
+        if let item = view as? DotItemView, let d = item.dot {
+            let n = d.sessions.count
+            let title = n > 1 ? "\(d.name) · \(n) sessões" : d.name
+            return NameTag(anchor: item.frame, title: title, shortcut: item.index <= 9 ? "⌃\(item.index)" : nil)
+        }
+        if let b = view as? IconButton {
+            return NameTag(anchor: b.frame, title: b.label, shortcut: b.shortcut)
+        }
+        return nil
+    }
+
+    private func publishTags() {
+        var tags: [NameTag] = []
+        if commandHeld {
+            tags = items.compactMap { tag(for: $0) }
+        } else if let h = hovered, h.superview === self, let t = tag(for: h) {
+            tags = [t]
+        }
+        onTagsChanged?(tags)
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        lights.frame = NSRect(x: (w - TrafficLightsView.size.width) / 2, y: 16,
+                              width: TrafficLightsView.size.width, height: TrafficLightsView.size.height)
+        var y = lights.frame.maxY + 20
+        for item in items {
+            item.frame = NSRect(x: (w - DotItemView.side) / 2, y: y, width: DotItemView.side, height: DotItemView.side)
+            y += DotItemView.side + 6
+        }
+        addButton.frame = NSRect(x: (w - DotItemView.side) / 2, y: y, width: DotItemView.side, height: DotItemView.side)
+        finderButton.frame = NSRect(x: (w - DotItemView.side) / 2, y: bounds.height - DotItemView.side - 12,
+                                    width: DotItemView.side, height: DotItemView.side)
+        workflowButton.frame = finderButton.frame.offsetBy(dx: 0, dy: -(DotItemView.side + 6))
+        brainButton.frame = workflowButton.frame.offsetBy(dx: 0, dy: -(DotItemView.side + 6))
+        localhostButton.frame = brainButton.frame.offsetBy(dx: 0, dy: -(DotItemView.side + 6))
+    }
+}
+
+// MARK: - Etiquetas flutuantes
+
+final class NameOverlayView: NSView {
+    var tags: [NameTag] = [] { didSet { needsDisplay = true } }
+    var originX: CGFloat = 0
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            .foregroundColor: NSColor(white: 1, alpha: 0.92),
+        ]
+        let keyAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+            .foregroundColor: NSColor(white: 1, alpha: 0.45),
+        ]
+        for tag in tags {
+            let title = NSAttributedString(string: tag.title, attributes: titleAttrs)
+            let key = tag.shortcut.map { NSAttributedString(string: $0, attributes: keyAttrs) }
+            let tw = ceil(title.size().width), kw = ceil(key?.size().width ?? 0)
+            let h: CGFloat = 26
+            let width = 12 + tw + (key != nil ? 10 + kw : 0) + 12
+            let pill = NSRect(x: originX + 8, y: tag.anchor.midY - h / 2, width: width, height: h)
+
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor(white: 0, alpha: 0.45)
+            shadow.shadowBlurRadius = 10
+            shadow.shadowOffset = NSSize(width: 0, height: -2)
+            shadow.set()
+            Theme.tag.setFill()
+            NSBezierPath(roundedRect: pill, xRadius: h / 2, yRadius: h / 2).fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            title.draw(at: NSPoint(x: pill.minX + 12, y: pill.midY - title.size().height / 2))
+            key?.draw(at: NSPoint(x: pill.minX + 12 + tw + 10, y: pill.midY - key!.size().height / 2))
+        }
+    }
+}
+
+// MARK: - Semáforos verticais
+
+final class TrafficLightsView: NSView {
+    static let diameter: CGFloat = 12
+    static let gap: CGFloat = 8
+    static var size: NSSize { NSSize(width: diameter + 4, height: diameter * 3 + gap * 2 + 4) }
+
+    private var hovering = false
+    override var isFlipped: Bool { true }
+
+    private let colors: [NSColor] = [
+        NSColor(srgbRed: 1.00, green: 0.37, blue: 0.34, alpha: 1),
+        NSColor(srgbRed: 1.00, green: 0.74, blue: 0.18, alpha: 1),
+        NSColor(srgbRed: 0.16, green: 0.79, blue: 0.25, alpha: 1),
+    ]
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+
+    private func rect(_ i: Int) -> NSRect {
+        NSRect(x: 2, y: 2 + CGFloat(i) * (Self.diameter + Self.gap), width: Self.diameter, height: Self.diameter)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let active = (window?.isKeyWindow ?? false) || hovering
+        for i in 0..<3 {
+            let r = rect(i)
+            let path = NSBezierPath(ovalIn: r)
+            (active ? colors[i] : NSColor(white: 0.32, alpha: 1)).setFill()
+            path.fill()
+            guard hovering else { continue }
+            let g = NSBezierPath()
+            g.lineWidth = 1.2
+            g.lineCapStyle = .round
+            let c = NSPoint(x: r.midX, y: r.midY), k: CGFloat = 2.6
+            switch i {
+            case 0:
+                g.move(to: NSPoint(x: c.x - k, y: c.y - k)); g.line(to: NSPoint(x: c.x + k, y: c.y + k))
+                g.move(to: NSPoint(x: c.x - k, y: c.y + k)); g.line(to: NSPoint(x: c.x + k, y: c.y - k))
+            case 1:
+                g.move(to: NSPoint(x: c.x - k - 0.4, y: c.y)); g.line(to: NSPoint(x: c.x + k + 0.4, y: c.y))
+            default:
+                g.move(to: NSPoint(x: c.x - k, y: c.y)); g.line(to: NSPoint(x: c.x + k, y: c.y))
+                g.move(to: NSPoint(x: c.x, y: c.y - k)); g.line(to: NSPoint(x: c.x, y: c.y + k))
+            }
+            NSColor(white: 0, alpha: 0.55).setStroke()
+            g.stroke()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        guard let w = window else { return }
+        if rect(0).insetBy(dx: -3, dy: -3).contains(p) { w.performClose(nil) }
+        else if rect(1).insetBy(dx: -3, dy: -3).contains(p) { w.performMiniaturize(nil) }
+        else if rect(2).insetBy(dx: -3, dy: -3).contains(p) {
+            if event.modifierFlags.contains(.option) { w.performZoom(nil) } else { w.toggleFullScreen(nil) }
+        }
+    }
+}
+
+// MARK: - Base com hover
+
+class HoverView: NSView {
+    var onHover: ((NSView, Bool) -> Void)?
+    private(set) var hovering = false
+    let highlight = CALayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        highlight.cornerRadius = Theme.tileRadius
+        highlight.cornerCurve = .continuous
+        layer?.addSublayer(highlight)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    /// Ícones e textos internos não roubam o clique: ele é do botão inteiro.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let v = super.hitTest(point)
+        if v is NSImageView || v is NSTextField { return self }
+        return v
+    }
+
+    override func layout() {
+        super.layout()
+        highlight.frame = bounds
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; refreshHighlight(); onHover?(self, true) }
+    override func mouseExited(with event: NSEvent) { hovering = false; refreshHighlight(); onHover?(self, false) }
+
+    func refreshHighlight() {
+        highlight.backgroundColor = NSColor(white: 1, alpha: hovering ? 0.07 : 0).cgColor
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+}
+
+// MARK: - Ícone de um dot
+
+/// Uma sessão: monograma da pasta. Várias: grade que se arruma sozinha, uma célula por sessão
+/// (a sessão atual acesa). Segurando ⌘ no dot atual, as células mostram o número do atalho.
+final class DotItemView: HoverView {
+    static let side: CGFloat = 32
+
+    private(set) var dot: Dot?
+    private(set) var index = 0
+    private(set) var isCurrent = false
+    private var showNumbers = false
+    var onSelect: ((Dot) -> Void)?
+    var onClose: ((Dot) -> Void)?
+    var onNewSession: ((Dot) -> Void)?
+
+    private let badge = CALayer()
+    private let letter = NSTextField(labelWithString: "")
+    private var cells: [CALayer] = []
+    private var numbers: [CATextLayer] = []
+    private let attention = CALayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        // Raios concêntricos: fundo de 32px com raio 10; conteúdo a 5-6px da borda leva raio ~5.
+        badge.cornerRadius = Theme.tileRadius - 5
+        badge.cornerCurve = .continuous
+        layer?.addSublayer(badge)
+
+        letter.font = NSFont.systemFont(ofSize: 11, weight: .bold)
+        letter.textColor = NSColor(white: 0.08, alpha: 1)
+        letter.alignment = .center
+        addSubview(letter)
+
+        attention.backgroundColor = Theme.caret.cgColor
+        attention.borderColor = Theme.sidebar.cgColor
+        attention.borderWidth = 2
+        layer?.addSublayer(attention)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var multi: Bool { (dot?.sessions.count ?? 0) > 1 }
+
+    func update(dot: Dot, index: Int, selected: Bool, showNumbers: Bool) {
+        self.dot = dot
+        self.index = index
+        self.isCurrent = selected
+        self.showNumbers = showNumbers
+        let accent = Theme.accent(for: dot.name)
+        let n = dot.sessions.count
+
+        badge.isHidden = multi
+        letter.isHidden = multi
+        badge.backgroundColor = accent.cgColor
+        badge.opacity = selected ? 1 : 0.75
+        letter.stringValue = String(dot.name.filter { $0.isLetter || $0.isNumber }.prefix(1)).uppercased()
+
+        while cells.count > (multi ? n : 0) {
+            cells.removeLast().removeFromSuperlayer()
+            numbers.removeLast().removeFromSuperlayer()
+        }
+        while cells.count < (multi ? n : 0) {
+            let c = CALayer()
+            c.cornerCurve = .continuous
+            c.cornerRadius = 2.5
+            layer?.insertSublayer(c, below: attention)
+            cells.append(c)
+            let t = CATextLayer()
+            t.alignmentMode = .center
+            t.font = NSFont.systemFont(ofSize: 8, weight: .bold)
+            t.fontSize = 7.5
+            t.foregroundColor = NSColor(white: 0.08, alpha: 1).cgColor
+            t.contentsScale = window?.backingScaleFactor ?? 2
+            c.addSublayer(t)
+            numbers.append(t)
+        }
+        for (i, c) in cells.enumerated() {
+            let s = dot.sessions[i]
+            let isCur = s === dot.current
+            c.backgroundColor = (s.needsAttention ? Theme.caret : accent).cgColor
+            c.opacity = isCur ? (selected ? 1 : 0.8) : 0.35
+            numbers[i].string = "\(i + 1)"
+        }
+        setShowNumbers(showNumbers)
+
+        // Com grade, o ponto de atenção já aparece na célula; sem grade, no canto.
+        attention.isHidden = multi || !dot.needsAttention
+        setAccessibilityLabel(n > 1 ? "\(dot.name), \(n) sessões" : dot.name)
+        refreshHighlight()
+        needsLayout = true
+    }
+
+    func setShowNumbers(_ on: Bool) {
+        showNumbers = on
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for (i, t) in numbers.enumerated() {
+            t.isHidden = !on || cells[i].bounds.width < 9 || cells[i].bounds.height < 9
+        }
+        CATransaction.commit()
+    }
+
+    override func refreshHighlight() {
+        let alpha: CGFloat = isCurrent ? 0.14 : (hovering ? 0.07 : 0)
+        highlight.backgroundColor = NSColor(white: 1, alpha: alpha).cgColor
+    }
+
+    /// Colunas: 2 para até 4 sessões, 3 acima disso. A última linha estica para ocupar a largura.
+    private func gridFrames(count n: Int, in area: NSRect) -> [NSRect] {
+        let cols = n <= 4 ? 2 : 3
+        let rows = Int(ceil(Double(n) / Double(cols)))
+        let gap: CGFloat = 1.5
+        let h = (area.height - gap * CGFloat(rows - 1)) / CGFloat(rows)
+        var frames: [NSRect] = []
+        for r in 0..<rows {
+            let inRow = min(cols, n - r * cols)
+            let w = (area.width - gap * CGFloat(inRow - 1)) / CGFloat(inRow)
+            for c in 0..<inRow {
+                frames.append(NSRect(x: area.minX + CGFloat(c) * (w + gap), y: area.minY + CGFloat(r) * (h + gap),
+                                     width: w, height: h))
+            }
+        }
+        return frames
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let b = bounds.insetBy(dx: 6, dy: 6)
+        badge.frame = b
+        attention.frame = NSRect(x: bounds.maxX - 9, y: 0, width: 9, height: 9)
+        attention.cornerRadius = 4.5
+        let area = bounds.insetBy(dx: 5, dy: 5)
+        for (c, f) in zip(cells, gridFrames(count: cells.count, in: area)) {
+            c.frame = f
+        }
+        for (i, t) in numbers.enumerated() {
+            let cb = cells[i].bounds
+            t.contentsScale = window?.backingScaleFactor ?? 2
+            t.frame = NSRect(x: 0, y: (cb.height - 10) / 2, width: cb.width, height: 10)
+        }
+        CATransaction.commit()
+        setShowNumbers(showNumbers)
+        letter.sizeToFit()
+        letter.frame = NSRect(x: b.minX, y: b.midY - letter.frame.height / 2, width: b.width, height: letter.frame.height)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let d = dot else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(p) else { return }
+        // Clique numa célula da grade vai direto para aquela sessão.
+        if multi, let i = cells.firstIndex(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(p) }) {
+            controllerSelect(d, session: d.sessions[i])
+            return
+        }
+        onSelect?(d)
+    }
+
+    var onSelectSession: ((Dot, Session) -> Void)?
+    private func controllerSelect(_ d: Dot, session: Session) {
+        if let f = onSelectSession { f(d, session) } else { onSelect?(d) }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard dot != nil else { return nil }
+        let m = NSMenu()
+        m.addItem(ClosureMenuItem("Nova sessão neste dot") { [weak self] in
+            if let d = self?.dot { self?.onNewSession?(d) }
+        })
+        m.addItem(.separator())
+        m.addItem(ClosureMenuItem("Mostrar no Finder") { [weak self] in
+            if let d = self?.dot?.directory { NSWorkspace.shared.activateFileViewerSelecting([d]) }
+        })
+        m.addItem(ClosureMenuItem("Copiar caminho") { [weak self] in
+            guard let d = self?.dot?.directory else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(d.path, forType: .string)
+        })
+        m.addItem(.separator())
+        let n = dot?.sessions.count ?? 1
+        m.addItem(ClosureMenuItem(n > 1 ? "Fechar dot e \(n) sessões" : "Fechar dot") { [weak self] in
+            if let d = self?.dot { self?.onClose?(d) }
+        })
+        return m
+    }
+}
+
+// MARK: - Botão de ícone (SF Symbol)
+
+final class IconButton: HoverView {
+    var action: (() -> Void)?
+    let label: String
+    let shortcut: String?
+    private let icon = NSImageView()
+    var isOn = false { didSet { refreshHighlight() } }
+
+    init(symbol: String, label: String, shortcut: String?) {
+        self.label = label
+        self.shortcut = shortcut
+        super.init(frame: .zero)
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        icon.contentTintColor = NSColor(white: 1, alpha: 0.45)
+        addSubview(icon)
+        setAccessibilityLabel(label)
+        setAccessibilityRole(.button)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func refreshHighlight() {
+        highlight.backgroundColor = NSColor(white: 1, alpha: isOn ? 0.14 : (hovering ? 0.07 : 0)).cgColor
+        icon.contentTintColor = NSColor(white: 1, alpha: (hovering || isOn) ? 0.85 : 0.45)
+    }
+
+    override func layout() {
+        super.layout()
+        icon.frame = bounds
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    }
+}
+
+final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+    init(_ title: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError() }
+    @objc private func run() { handler() }
+}

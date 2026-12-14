@@ -1,0 +1,53 @@
+import AppKit
+import SwiftTerm
+
+enum Theme {
+    static let background = NSColor(srgbRed: 0.09, green: 0.09, blue: 0.10, alpha: 1)
+    static let foreground = NSColor(srgbRed: 0.88, green: 0.88, blue: 0.86, alpha: 1)
+    static let caret = NSColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)
+    static let selection = NSColor(srgbRed: 0.25, green: 0.27, blue: 0.32, alpha: 1)
+    static let sidebar = NSColor(srgbRed: 0.13, green: 0.135, blue: 0.15, alpha: 1)
+    static let explorer = NSColor(srgbRed: 0.115, green: 0.118, blue: 0.13, alpha: 1)
+    static let folderTint = NSColor(srgbRed: 0.55, green: 0.68, blue: 0.85, alpha: 1)
+    static let canvas = NSColor(srgbRed: 0.068, green: 0.07, blue: 0.078, alpha: 1)
+    static let tag = NSColor(srgbRed: 0.20, green: 0.205, blue: 0.225, alpha: 1)
+    /// Raio do fundo dos ícones da lateral (canto contínuo).
+    static let tileRadius: CGFloat = 10
+
+    /// Cor estável por nome de pasta, para o monograma da lateral.
+    static func accent(for name: String) -> NSColor {
+        let palette: [(CGFloat, CGFloat, CGFloat)] = [
+            (0.85, 0.47, 0.34), (0.38, 0.69, 0.94), (0.60, 0.76, 0.47), (0.90, 0.75, 0.48),
+            (0.78, 0.47, 0.87), (0.34, 0.71, 0.76), (0.94, 0.53, 0.57), (0.70, 0.72, 0.78),
+        ]
+        var h: UInt32 = 2166136261
+        for b in name.utf8 { h = (h ^ UInt32(b)) &* 16777619 }
+        let c = palette[Int(h % UInt32(palette.count))]
+        return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
+    }
+
+    static func font(size: CGFloat) -> NSFont {
+        for name in ["SF Mono", "SFMono-Regular", "JetBrains Mono", "Menlo"] {
+            if let f = NSFont(name: name, size: size) { return f }
+        }
+        return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    /// Paleta ANSI de 16 cores, ajustada para fundo escuro.
+    static let ansi: [SwiftTerm.Color] = [
+        "1d1f21", "e06c75", "98c379", "e5c07b", "61afef", "c678dd", "56b6c2", "d7dae0",
+        "5c6370", "ef8891", "b5e08f", "f0d197", "84c3f7", "d79ce8", "7fd0da", "ffffff",
+    ].map { hex in
+        let v = UInt32(hex, radix: 16)!
+        return SwiftTerm.Color(red8: UInt16((v >> 16) & 0xff), green8: UInt16((v >> 8) & 0xff), blue8: UInt16(v & 0xff))
+    }
+
+    static func apply(to view: TerminalView) {
+        view.font = font(size: Settings.fontSize)
+        view.nativeBackgroundColor = background
+        view.nativeForegroundColor = foreground
+        view.caretColor = caret
+        view.selectedTextBackgroundColor = selection
+        view.installColors(ansi)
+    }
+}

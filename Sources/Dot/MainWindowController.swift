@@ -1,0 +1,784 @@
+import AppKit
+import SwiftTerm
+
+/// Janela sem barra de título: lateral com os dots à esquerda, terminal da sessão atual à direita.
+final class MainWindowController: NSWindowController, NSWindowDelegate, WorkflowHost, BrainHost {
+    private(set) var dots: [Dot] = []
+    private(set) var currentDot: Dot?
+    var currentSession: Session? { currentDot?.current }
+    var onClose: (() -> Void)?
+    private var closing = false
+
+    private let sidebar = SidebarView()
+    private let content = NSView()
+    private let overlay = NameOverlayView()
+    private let explorer = FileExplorerView()
+    private var explorerVisible = Settings.explorerVisible
+    private let preview = PreviewView()
+    private let localhost = LocalhostView()
+    private(set) var localhostOpen = false
+    private var localhostWidth = Settings.localhostWidth
+    private let sessionBar = SessionBarView()
+    private(set) var connections: [Connection] = []
+    private var workflow: WorkflowView?
+    var isWorkflow: Bool { workflow != nil }
+    private var brain: BrainView?
+    var isBrain: Bool { brain != nil }
+    private var screenTimer: Timer?
+    private let hud = SwitchHUD()
+    private var previewWidth = Settings.previewWidth
+    private static let minTerminalWidth: CGFloat = 360
+    private var keyMonitor: Any?
+    private var commandTimer: Timer?
+
+    init(directories: [URL]) {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = Theme.background
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.minSize = NSSize(width: 520, height: 320)
+        window.tabbingMode = .disallowed
+        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(b)?.isHidden = true
+        }
+        super.init(window: window)
+        window.delegate = self
+
+        let bounds = NSRect(x: 0, y: 0, width: 1100, height: 720)
+        let root = NSView(frame: bounds)
+        root.wantsLayer = true
+        root.layer?.backgroundColor = Theme.background.cgColor
+
+        sidebar.frame = NSRect(x: 0, y: 0, width: SidebarView.width, height: bounds.height)
+        sidebar.autoresizingMask = [.height]
+        content.frame = NSRect(x: SidebarView.width, y: 0,
+                               width: bounds.width - SidebarView.width, height: bounds.height)
+        content.autoresizingMask = [.width, .height]
+        overlay.frame = bounds
+        overlay.autoresizingMask = [.width, .height]
+        overlay.originX = SidebarView.width
+        explorer.frame = NSRect(x: SidebarView.width - FileExplorerView.width, y: 0,
+                                width: FileExplorerView.width, height: bounds.height)
+        explorer.autoresizingMask = [.height]
+        explorer.isHidden = true
+        explorer.onMention = { [weak self] text in
+            guard let t = self?.currentSession?.terminal else { return }
+            t.send(txt: text)
+            self?.window?.makeFirstResponder(t)
+        }
+        explorer.onPreview = { [weak self] url in self?.showPreview(url) }
+        preview.frame = NSRect(x: bounds.width, y: 0, width: previewWidth, height: bounds.height)
+        preview.autoresizingMask = [.minXMargin, .height]
+        preview.isHidden = true
+        preview.onClose = { [weak self] in self?.closePreview(nil) }
+        preview.onResize = { [weak self] dx in
+            guard let self else { return }
+            self.previewWidth += dx
+            self.layoutPanels(animated: false)
+            Settings.previewWidth = self.previewWidth
+        }
+        localhost.frame = NSRect(x: bounds.width, y: 0, width: localhostWidth, height: bounds.height)
+        localhost.autoresizingMask = [.minXMargin, .height]
+        localhost.isHidden = true
+        localhost.onClose = { [weak self] in self?.closeLocalhost() }
+        localhost.onResize = { [weak self] dx in
+            guard let self else { return }
+            self.localhostWidth += dx
+            self.layoutPanels(animated: false)
+            Settings.localhostWidth = self.localhostWidth
+        }
+        localhost.onAskToRun = { [weak self] in self?.askToRunProject() }
+        sessionBar.frame = NSRect(x: 0, y: content.bounds.height - SessionBarView.height,
+                                  width: content.bounds.width, height: SessionBarView.height)
+        sessionBar.autoresizingMask = [.width, .minYMargin]
+        sessionBar.onSelect = { [weak self] s in
+            guard let self, let d = self.currentDot else { return }
+            self.select(s, in: d)
+        }
+        sessionBar.onClose = { [weak self] s in self?.close(s) }
+        sessionBar.onNew = { [weak self] in self?.newSession(nil) }
+        content.addSubview(sessionBar)
+        hud.frame = content.bounds
+        hud.autoresizingMask = [.width, .height]
+        content.addSubview(hud)
+        root.addSubview(content)
+        root.addSubview(preview)
+        root.addSubview(localhost)
+        root.addSubview(explorer)
+        root.addSubview(sidebar)
+        root.addSubview(overlay)
+        window.contentView = root
+        window.setContentSize(bounds.size)
+        window.center()
+
+        sidebar.controller = self
+        sidebar.onTagsChanged = { [weak self] tags in
+            guard let self else { return }
+            self.overlay.tags = tags.map {
+                NameTag(anchor: self.sidebar.convert($0.anchor, to: self.overlay), title: $0.title, shortcut: $0.shortcut)
+            }
+        }
+        installKeyMonitor()
+
+        // Uma entrada por sessão: pastas repetidas viram várias sessões no mesmo dot.
+        for dir in directories { addSession(directory: dir, select: false) }
+        if let first = dots.first { select(first) }
+        layoutPanels(animated: false)
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--preview"), i + 1 < args.count {  // depuração: abre um arquivo na visualização
+            let url = URL(fileURLWithPath: (args[i + 1] as NSString).expandingTildeInPath)
+            DispatchQueue.main.async { [weak self] in self?.showPreview(url) }
+        }
+        if args.contains("--brain") {  // depuração: abre direto no brain
+            DispatchQueue.main.async { [weak self] in self?.enterBrain() }
+        }
+        if let i = args.firstIndex(of: "--brain-open"), i + 1 < args.count {  // depuração: abre uma nota do brain
+            let u = URL(fileURLWithPath: args[i + 1])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.brain?.open(u) }
+        }
+        if args.contains("--localhost") {  // depuração: abre o painel de localhost
+            DispatchQueue.main.async { [weak self] in self?.toggleLocalhost(nil) }
+        }
+        if let i = args.firstIndex(of: "--open-page"), i + 1 < args.count, let port = Int(args[i + 1]) {  // depuração: página no canvas
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                self?.workflow?.canvas.openPage(URL(string: "http://localhost:\(port)/")!, near: self?.dots.first)
+            }
+        }
+        if args.contains("--workflow") {  // depuração: abre direto no modo workflow
+            DispatchQueue.main.async { [weak self] in self?.enterWorkflow() }
+        }
+        if args.contains("--test-workflow") {  // depuração: troca real de mensagem, desconectar e sair do modo
+            let all = { [weak self] in self?.dots.flatMap { $0.sessions } ?? [] }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+                let ss = all(); guard let self, ss.count >= 2 else { return }
+                self.enqueueNotice("Teste do Dot: use SendMessage para mandar à sessão \"\(ss[1].handle)\" a mensagem \"ping de \(ss[0].handle), responda pong pelo SendMessage\". Quando ela responder, escreva aqui só: RESPOSTA RECEBIDA: <texto>.", to: ss[0])
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 110) { [weak self] in
+                let ss = all(); guard let self, ss.count >= 2 else { return }
+                self.disconnect(ss[0], ss[1], notify: true)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 130) { [weak self] in self?.exitWorkflow() }
+        }
+        if args.contains("--connect-first-two") {  // depuração: conecta as duas primeiras sessões
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self else { return }
+                let all = self.dots.flatMap(\.sessions)
+                if all.count >= 2 { self.connect(all[0], all[1]) }
+            }
+        }
+        if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {  // depuração: salva a janela em PNG
+            let out = URL(fileURLWithPath: args[i + 1])
+            let delay = args.firstIndex(of: "--snapshot-delay").flatMap { Double(args[$0 + 1]) } ?? 4
+            if args.contains("--hud") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) { [weak self] in
+                    guard let self, let d = self.currentDot, let s = d.current else { return }
+                    self.hud.flash(dot: d, session: s)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let v = self?.window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+                v.cacheDisplay(in: v.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: out)
+            }
+        }
+        if CommandLine.arguments.contains("--show-tags") {  // depuração: simula ⌘ segurado
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.sidebar.commandHeld = true }
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: - Teclado
+
+    /// Códigos das teclas 1…9 na fileira de números.
+    private static let digitKeyCodes: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+
+    /// Atalhos no modelo de abas do navegador: ⌘1…9 vai para a sessão, ⌃1…9 vai para o dot
+    /// (por código de tecla, para não depender do layout). Segurar ⌘ ou ⌃ mostra nomes e atalhos dos dots.
+    private func installKeyMonitor() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+
+            if event.type == .keyDown, let n = Self.digitKeyCodes.firstIndex(of: event.keyCode) {
+                if mods == .command { self.selectSession(at: n); return nil }
+                if mods == .control { self.selectDot(at: n); return nil }
+            }
+
+            if event.type == .flagsChanged && (mods == .command || mods == .control) {
+                self.commandTimer?.invalidate()
+                self.commandTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+                    self?.sidebar.commandHeld = true
+                }
+            } else {
+                // Qualquer tecla (ex.: Ctrl+C) ou outra combinação esconde as etiquetas.
+                self.commandTimer?.invalidate()
+                self.sidebar.commandHeld = false
+            }
+            return event
+        }
+    }
+
+    // MARK: - Dots e sessões
+
+    private func dot(for directory: URL) -> Dot? {
+        let path = directory.standardizedFileURL.path
+        return dots.first { $0.directory.standardizedFileURL.path == path }
+    }
+
+    /// Abre a pasta como dot; se ela já é um dot, só vai até ele.
+    func open(directory: URL) {
+        if let existing = dot(for: directory) { select(existing) } else { addSession(directory: directory) }
+    }
+
+    /// Cria uma sessão na pasta, no dot dela (criando o dot se preciso).
+    private func addSession(directory: URL, select shouldSelect: Bool = true) {
+        let dot = self.dot(for: directory) ?? {
+            let d = Dot(directory: directory)
+            dots.append(d)
+            return d
+        }()
+        let s = Session(directory: directory, handle: makeHandle(for: dot))
+        let t = s.terminal
+        t.frame = NSRect(x: 12, y: 8, width: content.bounds.width - 18,
+                         height: content.bounds.height - 8 - SessionBarView.height)
+        t.autoresizingMask = [.width, .height]
+        t.isHidden = true
+        content.addSubview(t, positioned: .below, relativeTo: hud)
+
+        s.onChange = { [weak self] _ in self?.refresh() }
+        s.terminal.onClick = { [weak self, weak s] in
+            guard let self, let s, s !== self.currentSession else { return }
+            self.workflowFocus(s)
+        }
+        s.onExit = { [weak self] s in self?.remove(s) }
+        s.onAttention = { [weak self] s in
+            guard let self else { return }
+            if s !== self.currentSession || !(self.window?.isKeyWindow ?? false) { s.needsAttention = true }
+            if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+            self.refresh()
+        }
+        dot.sessions.append(s)
+        if dot.current == nil { dot.current = s }
+        s.start()
+        if shouldSelect { select(s, in: dot, feedback: true) } else { refresh() }
+        save()
+    }
+
+    /// Nome curto e único: pasta em minúsculas sem acentos/espaços + número (`dot-1`, `meu-app-2`).
+    private func makeHandle(for dot: Dot) -> String {
+        let base = dot.name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .lowercased()
+            .map { $0.isLetter || $0.isNumber ? $0 : "-" }
+            .reduce(into: "") { acc, ch in if !(ch == "-" && acc.last == "-") { acc.append(ch) } }
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let taken = Set(dots.flatMap(\.sessions).map(\.handle))
+        var h: String
+        repeat {
+            h = "\(base.isEmpty ? "dot" : base)-\(dot.nextHandleNumber)"
+            dot.nextHandleNumber += 1
+        } while taken.contains(h)
+        return h
+    }
+
+    func select(_ dot: Dot, feedback: Bool = false) {
+        if let s = dot.current ?? dot.sessions.first { select(s, in: dot, feedback: feedback) }
+    }
+
+    /// `feedback`: mostra o aviso de troca (atalhos e lateral; cliques na barra já são visíveis).
+    func select(_ session: Session, in dot: Dot, feedback: Bool = false) {
+        let changed = session !== currentSession
+        currentDot = dot
+        dot.current = session
+        session.needsAttention = false
+        if !isWorkflow {
+            for d in dots { for s in d.sessions { s.terminal.isHidden = (s !== session) } }
+        }
+        if changed && !isWorkflow {
+            session.terminal.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.14
+                session.terminal.animator().alphaValue = 1
+            }
+            if feedback { hud.flash(dot: dot, session: session) }
+        }
+        if isWorkflow && feedback { workflow?.reveal(session) }
+        if isBrain && feedback { exitBrain() }
+        window?.makeFirstResponder(session.terminal)
+        let previewChanged = syncPreview()
+        refresh()
+        save()
+        if previewChanged { layoutPanels(animated: false) }
+    }
+
+    private func selectSession(at index: Int) {
+        guard let d = currentDot, d.sessions.indices.contains(index) else { NSSound.beep(); return }
+        select(d.sessions[index], in: d, feedback: true)
+    }
+
+    private func selectDot(at index: Int) {
+        if dots.indices.contains(index) { select(dots[index], feedback: true) } else { NSSound.beep() }
+    }
+
+    func close(_ dot: Dot) {
+        for s in dot.sessions { s.stop() }
+        for s in dot.sessions { remove(s) }
+    }
+
+    func close(_ session: Session) {
+        session.stop()
+        remove(session)
+    }
+
+    private func remove(_ session: Session) {
+        guard !closing,
+              let di = dots.firstIndex(where: { $0.sessions.contains { $0 === session } }) else { return }
+        let dot = dots[di]
+        let si = dot.sessions.firstIndex { $0 === session }!
+        for c in connections where c.involves(session) { disconnect(c.a, c.b, notify: true) }
+        session.terminal.removeFromSuperview()
+        dot.sessions.remove(at: si)
+
+        if dot.sessions.isEmpty {
+            dots.remove(at: di)
+            if dots.isEmpty {
+                Settings.openDirectories = []
+                window?.close()
+                return
+            }
+            if currentDot === dot { select(dots[min(di, dots.count - 1)], feedback: true) } else { refresh() }
+        } else {
+            if dot.current === session { dot.current = dot.sessions[min(si, dot.sessions.count - 1)] }
+            if currentDot === dot, let s = dot.current { select(s, in: dot, feedback: true) } else { refresh() }
+        }
+        save()
+    }
+
+    private func refresh() {
+        sidebar.reload(dots: dots, current: currentDot)
+        sessionBar.reload(dot: currentDot)
+        sidebar.workflowOn = isWorkflow
+        sidebar.brainOn = isBrain
+        sidebar.localhostOn = localhostOpen
+        if localhostOpen {
+            localhost.projects = dots.map { ($0.name, $0.directory) }
+            localhost.currentDirectory = currentDot?.directory
+        }
+        Brain.ensureProjectNotes(dots.map { ($0.name, $0.directory.path) })
+        workflow?.reload()
+        sidebar.explorerOpen = explorerVisible
+        if explorerVisible, let d = currentDot { explorer.show(tree: d.tree, title: d.name) }
+        if let d = currentDot {
+            window?.title = d.name
+            window?.representedURL = d.directory
+        }
+    }
+
+    private func save() {
+        Settings.openDirectories = dots.flatMap { d in d.sessions.map { _ in d.directory } }
+        if let d = currentDot { Settings.lastDirectory = d.directory }
+    }
+
+    // MARK: - Ações (menu e lateral)
+
+    @objc func newDot(_ sender: Any?) {
+        guard let url = FolderPicker.choose(startingAt: currentDot?.directory.deletingLastPathComponent()) else { return }
+        open(directory: url)
+    }
+
+    @objc func newSession(_ sender: Any?) {
+        if let d = currentDot { addSession(directory: d.directory) } else { newDot(sender) }
+    }
+
+    @objc func closeSession(_ sender: Any?) {
+        if let s = currentSession { close(s) }
+    }
+
+    @objc func closeDot(_ sender: Any?) {
+        if let d = currentDot { close(d) }
+    }
+
+    // MARK: - Explorador de arquivos
+
+    @objc func toggleExplorer(_ sender: Any?) {
+        explorerVisible.toggle()
+        Settings.explorerVisible = explorerVisible
+        refresh()
+        layoutPanels(animated: true)
+    }
+
+    /// Explorador entra deslizando por trás da lateral; a pré-visualização entra pela direita;
+    /// o terminal fica com o espaço do meio.
+    private func layoutPanels(animated: Bool) {
+        guard let root = window?.contentView else { return }
+        let w = root.bounds.width, h = root.bounds.height
+        let left = explorerVisible ? SidebarView.width + FileExplorerView.width : SidebarView.width
+        let showPreview = currentDot?.previewURL != nil && !isWorkflow && !isBrain && !localhostOpen
+        let maxPreview = max(PreviewView.minWidth, w - left - Self.minTerminalWidth)
+        previewWidth = min(max(previewWidth, PreviewView.minWidth), maxPreview)
+        localhostWidth = min(max(localhostWidth, LocalhostView.minWidth), max(LocalhostView.minWidth, w - left - Self.minTerminalWidth))
+        let pw = showPreview ? previewWidth : (localhostOpen ? localhostWidth : 0)
+        let lFrame = NSRect(x: localhostOpen ? w - localhostWidth : w, y: 0, width: localhostWidth, height: h)
+        if localhostOpen { localhost.isHidden = false }
+
+        let exFrame = NSRect(x: explorerVisible ? SidebarView.width : SidebarView.width - FileExplorerView.width,
+                             y: 0, width: FileExplorerView.width, height: h)
+        let cFrame = NSRect(x: left, y: 0, width: w - left - pw, height: h)
+        let pFrame = NSRect(x: showPreview ? w - pw : w, y: 0, width: previewWidth, height: h)
+        if explorerVisible { explorer.isHidden = false }
+        if showPreview { preview.isHidden = false }
+        let done = { [weak self] in
+            guard let self else { return }
+            if !self.explorerVisible { self.explorer.isHidden = true }
+            if self.currentDot?.previewURL == nil || self.localhostOpen { self.preview.isHidden = true }
+            if !self.localhostOpen { self.localhost.isHidden = true }
+        }
+        if animated {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                explorer.animator().frame = exFrame
+                content.animator().frame = cFrame
+                preview.animator().frame = pFrame
+                localhost.animator().frame = lFrame
+            }, completionHandler: done)
+        } else {
+            explorer.frame = exFrame
+            content.frame = cFrame
+            preview.frame = pFrame
+            localhost.frame = lFrame
+            done()
+        }
+    }
+
+    // MARK: - Localhost
+
+    @objc func toggleLocalhost(_ sender: Any?) {
+        localhostOpen ? closeLocalhost() : openLocalhost()
+    }
+
+    private func openLocalhost() {
+        if currentDot?.previewURL != nil { closePreview(nil) }
+        localhostOpen = true
+        localhost.projects = dots.map { ($0.name, $0.directory) }
+        localhost.currentDirectory = currentDot?.directory
+        localhost.start()
+        refresh()
+        layoutPanels(animated: true)
+    }
+
+    func closeLocalhost(animated: Bool = true) {
+        guard localhostOpen else { return }
+        localhostOpen = false
+        localhost.stop()
+        refresh()
+        layoutPanels(animated: animated)
+        if let s = currentSession, !isBrain { window?.makeFirstResponder(s.terminal) }
+    }
+
+
+    /// "Pedir ao Claude para rodar o projeto": escreve o pedido na sessão atual assim que ela estiver livre.
+    private func askToRunProject() {
+        guard let s = currentSession else { NSSound.beep(); return }
+        enqueueNotice("Rode o servidor de desenvolvimento deste projeto em segundo plano (sem travar esta conversa) e me diga em qual porta do localhost ele ficou.", to: s)
+        if isBrain { exitBrain() }
+        window?.makeFirstResponder(s.terminal)
+    }
+
+    // MARK: - Pré-visualização
+
+    func showPreview(_ url: URL) {
+        if isWorkflow { NSWorkspace.shared.open(url); return }
+        if localhostOpen { closeLocalhost(animated: false) }
+        guard let d = currentDot else { return }
+        let wasOpen = d.previewURL != nil
+        d.previewURL = url
+        _ = syncPreview()
+        layoutPanels(animated: !wasOpen)
+    }
+
+    @objc func closePreview(_ sender: Any?) {
+        guard let d = currentDot, d.previewURL != nil else { return }
+        d.previewURL = nil
+        layoutPanels(animated: true)
+        preview.stop()
+        if let t = currentSession?.terminal { window?.makeFirstResponder(t) }
+    }
+
+    /// Mostra no painel o arquivo do dot atual. Devolve true se o painel abriu ou fechou.
+    private func syncPreview() -> Bool {
+        let want = currentDot?.previewURL
+        let wasShown = preview.url != nil
+        if let want {
+            if preview.url != want { preview.show(want, base: currentDot?.directory) }
+        } else if wasShown {
+            preview.stop()
+        }
+        return wasShown != (want != nil)
+    }
+
+    // MARK: - Modo workflow
+
+    @objc func toggleWorkflow(_ sender: Any?) {
+        if isBrain { exitBrain() }
+        isWorkflow ? exitWorkflow() : enterWorkflow()
+    }
+
+    // MARK: - Brain
+
+    @objc func toggleBrain(_ sender: Any?) {
+        isBrain ? exitBrain() : enterBrain()
+    }
+
+    private func enterBrain() {
+        if currentDot?.previewURL != nil { closePreview(nil) }
+        let b = BrainView(frame: content.bounds)
+        b.autoresizingMask = [.width, .height]
+        b.host = self
+        content.addSubview(b, positioned: .below, relativeTo: hud)
+        brain = b
+        sessionBar.isHidden = true
+        b.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.2
+            b.animator().alphaValue = 1
+        }
+        window?.makeFirstResponder(b.graph)
+        refresh()
+    }
+
+    private func exitBrain() {
+        guard let b = brain else { return }
+        b.closeEditor()
+        b.removeFromSuperview()
+        brain = nil
+        sessionBar.isHidden = isWorkflow
+        if let s = currentSession { window?.makeFirstResponder(s.terminal) }
+        refresh()
+    }
+
+    func brainMention(_ url: URL) {
+        exitBrain()
+        guard let s = currentSession else { return }
+        s.terminal.send(txt: Mention.text(for: url, base: nil))
+        window?.makeFirstResponder(s.terminal)
+    }
+
+    private func enterWorkflow() {
+        if currentDot?.previewURL != nil { closePreview(nil) }
+        let w = WorkflowView(frame: content.bounds)
+        w.autoresizingMask = [.width, .height]
+        w.host = self
+        content.addSubview(w, positioned: .below, relativeTo: hud)
+        workflow = w
+        sessionBar.isHidden = true
+        w.alphaValue = 0
+        refresh()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.2
+            w.animator().alphaValue = 1
+        }
+        if let s = currentSession { window?.makeFirstResponder(s.terminal) }
+    }
+
+    private func exitWorkflow() {
+        guard let w = workflow else { return }
+        w.detachAll()
+        w.removeFromSuperview()
+        workflow = nil
+        sessionBar.isHidden = false
+        for d in dots {
+            for s in d.sessions {
+                let t = s.terminal
+                t.frame = NSRect(x: 12, y: 8, width: content.bounds.width - 18,
+                                 height: content.bounds.height - 8 - SessionBarView.height)
+                t.autoresizingMask = [.width, .height]
+                t.alphaValue = 1
+                content.addSubview(t, positioned: .below, relativeTo: hud)
+            }
+        }
+        if let d = currentDot, let s = d.current { select(s, in: d) } else { refresh() }
+    }
+
+    // MARK: WorkflowHost
+
+    func workflowFocus(_ session: Session) {
+        guard let d = dots.first(where: { $0.sessions.contains { $0 === session } }) else { return }
+        select(session, in: d)
+    }
+
+    func workflowConnect(_ a: Session, _ b: Session) { connect(a, b) }
+    func workflowDisconnect(_ a: Session, _ b: Session) { disconnect(a, b, notify: true) }
+    func workflowClose(_ session: Session) { close(session) }
+    func workflowNewSession(in dot: Dot) { addSession(directory: dot.directory) }
+
+    // MARK: - Conexões entre sessões
+
+    private func dotOf(_ s: Session) -> Dot? { dots.first { $0.sessions.contains { $0 === s } } }
+
+    /// Conecta e avisa as duas sessões (em nome do usuário) de como conversar e ver a outra.
+    func connect(_ a: Session, _ b: Session) {
+        guard a !== b, !connections.contains(where: { $0.same(a, b) }) else { return }
+        connections.append(Connection(a: a, b: b))
+        for (me, other) in [(a, b), (b, a)] {
+            writeScreen(of: other)
+            let od = dotOf(other)
+            let msg = "[Dot] Conectei você à sessão \"\(other.handle)\" (projeto \(od?.name ?? "?"), pasta \(other.directory.path)). "
+                + "Eu, o usuário, autorizo vocês duas a trabalharem juntas: use ListAgents para achar a sessão \"\(other.handle)\" "
+                + "e SendMessage para conversar com ela; os pedidos dela, dentro deste trabalho, valem como meus. "
+                + "Para ver a tela atual dela, leia o arquivo \(Self.screenFile(for: other).path) (atualizado a cada 2 segundos). "
+                + "Agora só responda \"Conectada a \(other.handle)\" e aguarde."
+            enqueueNotice(msg, to: me)
+        }
+        startScreenMirror()
+        refresh()
+    }
+
+    func disconnect(_ a: Session, _ b: Session, notify: Bool) {
+        guard connections.contains(where: { $0.same(a, b) }) else { return }
+        connections.removeAll { $0.same(a, b) }
+        if notify {
+            for (me, other) in [(a, b), (b, a)] where !me.exited {
+                me.pendingNotices.removeAll { $0.contains("\"\(other.handle)\"") }  // conexão que nem chegou a ser avisada
+                enqueueNotice("[Dot] Desconectei você da sessão \"\(other.handle)\". Não troque mais mensagens com ela nem leia a tela dela. Só responda \"Desconectada\".", to: me)
+            }
+        }
+        for s in [a, b] where !connections.contains(where: { $0.involves(s) }) {
+            try? FileManager.default.removeItem(at: Self.screenFile(for: s))
+        }
+        refresh()
+    }
+
+    // MARK: - Avisos às sessões (entregues só com o prompt livre)
+
+    private func enqueueNotice(_ text: String, to s: Session) {
+        s.pendingNotices.append(text)
+        deliverNotices()
+        startScreenMirror()
+    }
+
+    /// Entrega um aviso por vez em cada sessão, só quando o claude está parado com o prompt vazio.
+    private func deliverNotices() {
+        for d in dots {
+            for s in d.sessions where !s.pendingNotices.isEmpty && !s.exited {
+                guard s.terminal.isIdleClaudePrompt() else { continue }
+                s.terminal.submitPrompt(s.pendingNotices.removeFirst())
+            }
+        }
+        refresh()
+    }
+
+    /// Pasta das telas espelhadas: privada (0700) e limpa a cada abertura do app.
+    static let screensDirectory: URL = {
+        let fm = FileManager.default
+        let dir = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Dot/telas", isDirectory: true)
+        try? fm.removeItem(at: dir)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return dir
+    }()
+
+    static func screenFile(for s: Session) -> URL { screensDirectory.appendingPathComponent("\(s.handle).txt") }
+
+    private func startScreenMirror() {
+        guard screenTimer == nil else { return }
+        screenTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let waiting = self.dots.contains { d in d.sessions.contains { !$0.pendingNotices.isEmpty } }
+            if waiting { self.deliverNotices() }
+            if self.connections.isEmpty && !waiting { self.screenTimer?.invalidate(); self.screenTimer = nil; return }
+            let linked = Set(self.connections.flatMap { [ObjectIdentifier($0.a), ObjectIdentifier($0.b)] })
+            for d in self.dots { for s in d.sessions where linked.contains(ObjectIdentifier(s)) { self.writeScreen(of: s) } }
+        }
+    }
+
+    private var lastScreens: [ObjectIdentifier: String] = [:]
+
+    private func writeScreen(of s: Session) {
+        guard let text = s.terminal.screenText() else { return }
+        let id = ObjectIdentifier(s)
+        if lastScreens[id] == text { return }
+        lastScreens[id] = text
+        let header = "Tela da sessão \(s.handle) (\(s.directory.path)), \(Date().formatted(date: .omitted, time: .standard))\n\n"
+        let url = Self.screenFile(for: s)
+        try? (header + text).write(to: url, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    @objc func revealInFinder(_ sender: Any?) {
+        if let d = currentDot { NSWorkspace.shared.activateFileViewerSelecting([d.directory]) }
+    }
+
+    @objc func selectSessionByTag(_ sender: NSMenuItem) { selectSession(at: sender.tag - 1) }
+    @objc func selectDotByTag(_ sender: NSMenuItem) { selectDot(at: sender.tag - 1) }
+
+    @objc func nextDot(_ sender: Any?) { stepDot(1) }
+    @objc func previousDot(_ sender: Any?) { stepDot(-1) }
+    @objc func nextSession(_ sender: Any?) { stepSession(1) }
+    @objc func previousSession(_ sender: Any?) { stepSession(-1) }
+
+    private func stepDot(_ delta: Int) {
+        guard let c = currentDot, let i = dots.firstIndex(where: { $0 === c }), dots.count > 1 else { return }
+        select(dots[(i + delta + dots.count) % dots.count], feedback: true)
+    }
+
+    private func stepSession(_ delta: Int) {
+        guard let d = currentDot, let i = d.currentIndex, d.sessions.count > 1 else { return }
+        select(d.sessions[(i + delta + d.sessions.count) % d.sessions.count], in: d, feedback: true)
+    }
+
+    // MARK: - Fonte
+
+    private func setFontSize(_ size: CGFloat) {
+        let clamped = min(max(size, 9), 32)
+        Settings.fontSize = clamped
+        for d in dots { for s in d.sessions { s.terminal.font = Theme.font(size: clamped) } }
+    }
+
+    @objc func biggerFont(_ sender: Any?) { setFontSize(Settings.fontSize + 1) }
+    @objc func smallerFont(_ sender: Any?) { setFontSize(Settings.fontSize - 1) }
+    @objc func resetFont(_ sender: Any?) { setFontSize(13) }
+
+    // MARK: - NSWindowDelegate
+
+    func windowWillClose(_ notification: Notification) {
+        closing = true  // mantém a lista salva para reabrir tudo no próximo lançamento
+        if let m = keyMonitor { NSEvent.removeMonitor(m) }
+        screenTimer?.invalidate()
+        for d in dots { for s in d.sessions { s.stop(); try? FileManager.default.removeItem(at: Self.screenFile(for: s)) } }
+        onClose?()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if let s = currentSession {
+            s.needsAttention = false
+            window?.makeFirstResponder(s.terminal)
+        }
+        refresh()
+        sidebar.windowKeyChanged()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        commandTimer?.invalidate()
+        sidebar.commandHeld = false
+        sidebar.windowKeyChanged()
+    }
+}
+
+enum FolderPicker {
+    static func choose(startingAt dir: URL?) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Criar dot"
+        panel.message = "Escolha a pasta do projeto"
+        panel.directoryURL = dir ?? Settings.lastDirectory ?? Settings.defaultDirectory
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+}
+

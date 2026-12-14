@@ -1,0 +1,88 @@
+import AppKit
+
+enum MainMenu {
+    static func build() -> NSMenu {
+        let main = NSMenu()
+
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Sobre o Dot", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Ocultar Dot", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Encerrar Dot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        add(appMenu, title: "Dot", to: main)
+
+        let file = NSMenu(title: "Arquivo")
+        file.addItem(withTitle: "Nova sessão", action: #selector(MainWindowController.newSession(_:)), keyEquivalent: "t")
+        file.addItem(withTitle: "Novo dot…", action: #selector(MainWindowController.newDot(_:)), keyEquivalent: "n")
+        let openAlt = file.addItem(withTitle: "Novo dot…", action: #selector(MainWindowController.newDot(_:)), keyEquivalent: "o")
+        openAlt.allowsKeyEquivalentWhenHidden = true
+        openAlt.isHidden = true
+        file.addItem(.separator())
+        file.addItem(withTitle: "Fechar sessão", action: #selector(MainWindowController.closeSession(_:)), keyEquivalent: "w")
+        file.addItem(withTitle: "Fechar dot", action: #selector(MainWindowController.closeDot(_:)), keyEquivalent: "w")
+            .keyEquivalentModifierMask = [.command, .shift]
+        file.addItem(.separator())
+        file.addItem(withTitle: "Mostrar no Finder", action: #selector(MainWindowController.revealInFinder(_:)), keyEquivalent: "r")
+            .keyEquivalentModifierMask = [.command, .shift]
+        add(file, title: "Arquivo", to: main)
+
+        let edit = NSMenu(title: "Editar")
+        edit.addItem(withTitle: "Copiar", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Colar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Selecionar tudo", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        add(edit, title: "Editar", to: main)
+
+        let view = NSMenu(title: "Visualizar")
+        view.addItem(withTitle: "Localhost", action: #selector(MainWindowController.toggleLocalhost(_:)), keyEquivalent: "l")
+        view.addItem(withTitle: "Brain", action: #selector(MainWindowController.toggleBrain(_:)), keyEquivalent: "j")
+        view.addItem(withTitle: "Modo workflow", action: #selector(MainWindowController.toggleWorkflow(_:)), keyEquivalent: "e")
+        view.addItem(withTitle: "Mostrar ou ocultar arquivos", action: #selector(MainWindowController.toggleExplorer(_:)), keyEquivalent: "b")
+        view.addItem(withTitle: "Fechar visualização", action: #selector(MainWindowController.closePreview(_:)), keyEquivalent: "w")
+            .keyEquivalentModifierMask = [.command, .option]
+        view.addItem(.separator())
+        view.addItem(withTitle: "Aumentar fonte", action: #selector(MainWindowController.biggerFont(_:)), keyEquivalent: "+")
+        let alt = view.addItem(withTitle: "Aumentar fonte", action: #selector(MainWindowController.biggerFont(_:)), keyEquivalent: "=")
+        alt.allowsKeyEquivalentWhenHidden = true
+        alt.isHidden = true
+        view.addItem(withTitle: "Diminuir fonte", action: #selector(MainWindowController.smallerFont(_:)), keyEquivalent: "-")
+        view.addItem(withTitle: "Tamanho padrão", action: #selector(MainWindowController.resetFont(_:)), keyEquivalent: "0")
+        view.addItem(.separator())
+        view.addItem(withTitle: "Tela cheia", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+            .keyEquivalentModifierMask = [.command, .control]
+        add(view, title: "Visualizar", to: main)
+
+        // ⌘1…9 e ⌃1…9 são tratados pelo monitor de teclado da janela; aqui ficam para aparecer no menu.
+        let sessions = NSMenu(title: "Sessões")
+        sessions.addItem(withTitle: "Próxima sessão", action: #selector(MainWindowController.nextSession(_:)), keyEquivalent: "]")
+            .keyEquivalentModifierMask = [.command, .shift]
+        sessions.addItem(withTitle: "Sessão anterior", action: #selector(MainWindowController.previousSession(_:)), keyEquivalent: "[")
+            .keyEquivalentModifierMask = [.command, .shift]
+        sessions.addItem(.separator())
+        for i in 1...9 {
+            let item = sessions.addItem(withTitle: "Sessão \(i)", action: #selector(MainWindowController.selectSessionByTag(_:)), keyEquivalent: "\(i)")
+            item.tag = i
+        }
+        add(sessions, title: "Sessões", to: main)
+
+        let dots = NSMenu(title: "Dots")
+        for i in 1...9 {
+            let item = dots.addItem(withTitle: "Dot \(i)", action: #selector(MainWindowController.selectDotByTag(_:)), keyEquivalent: "\(i)")
+            item.keyEquivalentModifierMask = [.control]
+            item.tag = i
+        }
+        add(dots, title: "Dots", to: main)
+
+        let window = NSMenu(title: "Janela")
+        window.addItem(withTitle: "Minimizar", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        add(window, title: "Janela", to: main)
+        NSApp.windowsMenu = window
+
+        return main
+    }
+
+    private static func add(_ submenu: NSMenu, title: String, to main: NSMenu) {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        main.addItem(item)
+    }
+}

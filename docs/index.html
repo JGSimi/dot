@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dot · terminal para o Claude Code</title>
+<meta name="description" content="Terminal nativo para macOS feito para trabalhar com o Claude Code. Grátis e de código aberto.">
+<link rel="icon" href="favicon.png">
+<style>
+  :root {
+    --bg: #111215; --surface: #1a1b1f; --text: #ececee; --muted: #a3a4ab; --accent: #d97857;
+    --radius-panel: 24px; --radius-control: 14px; --radius-pill: 999px;
+  }
+  * { box-sizing: border-box; }
+  @supports (corner-shape: squircle) { .squircle { corner-shape: squircle; } }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+         -webkit-font-smoothing: antialiased; }
+  main { max-width: 760px; margin: 0 auto; padding: 96px 32px 64px; }
+  .hero { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; }
+  .hero img { width: 96px; height: 96px; }
+  h1 { font-size: 44px; line-height: 1.1; margin: 0; letter-spacing: -0.02em; }
+  .lead { font-size: 20px; color: var(--muted); margin: 0; max-width: 560px; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 8px; }
+  .download { display: inline-flex; align-items: center; gap: 10px; background: var(--accent); color: #1a0f0a;
+              font-weight: 600; text-decoration: none; padding: 14px 22px; border-radius: var(--radius-control); }
+  .download:hover { filter: brightness(1.08); }
+  .download:focus-visible, a:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+  .fine { color: var(--muted); font-size: 14px; }
+  a { color: var(--text); }
+  section { margin-top: 72px; }
+  h2 { font-size: 22px; margin: 0 0 20px; }
+  .features { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .features li { background: var(--surface); padding: 18px 22px; border-radius: var(--radius-control); }
+  .features li:first-child { border-radius: var(--radius-panel) var(--radius-panel) var(--radius-control) var(--radius-control); }
+  .features li:last-child { border-radius: var(--radius-control) var(--radius-control) var(--radius-panel) var(--radius-panel); }
+  .features strong { display: block; margin-bottom: 2px; }
+  .features span { color: var(--muted); }
+  kbd { font: 13px ui-monospace, "SF Mono", Menlo, monospace; background: #26272c; padding: 2px 7px; border-radius: 6px; }
+  ol { margin: 0; padding-left: 22px; display: grid; gap: 10px; color: var(--muted); }
+  ol strong { color: var(--text); font-weight: 600; }
+  footer { margin-top: 72px; color: var(--muted); font-size: 14px; }
+  @media (max-width: 600px) {
+    main { padding: 56px 16px 48px; }
+    h1 { font-size: 36px; }
+    .lead { font-size: 18px; }
+    .download { width: 100%; justify-content: center; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="hero">
+    <img src="icon.png" alt="">
+    <h1>Dot</h1>
+    <p class="lead">Um terminal para Mac feito para trabalhar com o Claude Code: vários projetos, várias sessões e tudo organizado.</p>
+    <div class="actions">
+      <a class="download squircle" href="https://github.com/JGSimi/dot/releases/latest/download/Dot.dmg">Baixar o Dot</a>
+      <span class="fine">Grátis · macOS 14 ou mais novo · Apple Silicon e Intel</span>
+    </div>
+  </div>
+
+  <section>
+    <h2>O que ele faz</h2>
+    <ul class="features">
+      <li class="squircle"><strong>Dots e sessões</strong><span>Cada pasta de projeto vira um dot na lateral, com uma ou mais sessões do Claude Code. <kbd>⌘T</kbd> abre sessão, <kbd>⌘1</kbd>…<kbd>⌘9</kbd> troca.</span></li>
+      <li class="squircle"><strong>Arquivos à mão</strong><span>Explorador próprio, pré-visualização ao lado e arrastar arquivo para o terminal escreve a menção no prompt.</span></li>
+      <li class="squircle"><strong>Modo workflow</strong><span>Todas as sessões num canvas. Ligue duas com um arraste e elas passam a conversar entre si.</span></li>
+      <li class="squircle"><strong>Localhost</strong><span>Veja o projeto rodando ao lado do terminal. O Dot acha sozinho os servidores locais ativos.</span></li>
+      <li class="squircle"><strong>Brain</strong><span>Memória compartilhada por todas as sessões, em notas Markdown que você vê como uma teia e edita no próprio app.</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Para usar</h2>
+    <ol>
+      <li><strong>Instale o Claude Code</strong> seguindo o <a href="https://docs.claude.com/en/docs/claude-code/setup">guia oficial</a>.</li>
+      <li><strong>Abra o Dot</strong> depois de arrastá-lo para Aplicativos.</li>
+      <li><strong>Escolha a pasta do projeto</strong> e comece a conversar.</li>
+    </ol>
+  </section>
+
+  <footer>Código aberto, licença MIT. <a href="https://github.com/JGSimi/dot">Ver o código no GitHub</a>.</footer>
+</main>
+</body>
+</html>

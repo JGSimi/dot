@@ -1,0 +1,31 @@
+import AppKit
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var windows: [MainWindowController] = []
+    private var keyMonitor: Any?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = MainMenu.build()
+        keyMonitor = KeyRemapper.install()
+        Brain.prepare()
+        openWindow(directories: Settings.initialDirectories())
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func openWindow(directories: [URL]) {
+        let controller = MainWindowController(directories: directories)
+        controller.onClose = { [weak self, weak controller] in
+            self?.windows.removeAll { $0 === controller }
+        }
+        windows.append(controller)
+        controller.showWindow(nil)
+    }
+
+    /// Só é chamado quando não há janela aberta (senão a janela atende primeiro).
+    @objc func newDot(_ sender: Any?) {
+        guard let url = FolderPicker.choose(startingAt: nil) else { return }
+        openWindow(directories: [url])
+    }
+}

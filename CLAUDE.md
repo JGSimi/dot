@@ -1,0 +1,126 @@
+# Dot
+
+Terminal nativo de macOS feito só para usar o Claude Code, pensado para trabalho agêntico de código.
+
+## Stack
+
+- Swift 5 (modo de linguagem), AppKit, Swift Package Manager. Sem Xcode project.
+- Emulador: [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) (`LocalProcessTerminalView`, PTY real).
+  Antes de usar uma API dele, confira o código em `.build/checkouts/SwiftTerm/Sources/SwiftTerm/Mac`.
+- `keyDown` do SwiftTerm não é `open`: ajustes de teclado vão em `KeyRemapper` (monitor local de eventos).
+
+## Comandos
+
+- `scripts/run.sh [pasta]`: compila em release, monta `build/Dot.app`, fecha **todas** as janelas do Dot e abre de novo.
+  Rodado de dentro do Dot (`TERM_PROGRAM=Dot`), só compila: relance de fora.
+- `scripts/build-app.sh [debug|release]`: só compila e monta o `.app` (assinatura ad-hoc).
+- `scripts/release.sh [versão]`: build universal, assinatura Developer ID com runtime reforçado, `dist/Dot.dmg`,
+  notarização (perfil `dot-notary` do notarytool) e staple. `DOT_SKIP_NOTARIZE=1` só assina.
+- `swift scripts/make-icon.swift`: gera `Resources/AppIcon.icns`.
+- Site de download: `docs/index.html` (GitHub Pages, branch `main`, pasta `/docs`); o botão aponta para
+  `releases/latest/download/Dot.dmg`, então todo release precisa ter o asset com esse nome.
+- Sempre abrir com `open build/Dot.app`, nunca o binário direto de dentro de uma sessão Claude Code:
+  o app herdaria o ambiente da sessão e morreria com o shell.
+
+## Como funciona
+
+- **Dot** = uma pasta (projeto). Cada dot tem uma ou mais **sessões** (um terminal com o claude cada).
+  Abrir uma pasta que já é dot só leva até ele. Use sempre "dot" e "sessão" na interface.
+- Janela sem barra de título; tudo fica na lateral fina (46px, `SidebarView`): semáforos verticais desenhados
+  à mão (os nativos ficam escondidos), um ícone por dot, `+` (novo dot) e, no rodapé, o botão de arquivos.
+- Explorador de arquivos próprio (`FileExplorerView` + `FileTree`): escondido por padrão, abre pelo botão de
+  pasta ou `⌘B`, desliza entre a lateral e o terminal e mostra a pasta do dot atual. Atualiza sozinho via
+  FSEvents quando arquivos mudam; ignora `.git`, `node_modules`, `.build` etc. Duplo clique abre o arquivo
+  na pré-visualização (ou abre/fecha a pasta); clique direito: "Mencionar no Claude" (manda `@caminho` ao
+  prompt), visualizar, abrir no app padrão, Finder, copiar caminho.
+- `CLAUDE.md`, `CLAUDE.local.md` e a pasta `.claude` têm a faísca terracota; `AGENTS.md` tem ícone de agentes
+  violeta (`FileIcons.swift`).
+- Arrastar arquivo (do explorador ou do Finder) para o terminal escreve a menção no prompt (`DotTerminalView`):
+  `@caminho/relativo` dentro do dot, caminho completo fora dele.
+- Pré-visualização (`PreviewView`) à direita da sessão, uma por dot: texto/código em visualização própria
+  monoespaçada; imagem, PDF, vídeo, áudio, Office etc. pelo Quick Look; o resto mostra "Não dá para visualizar"
+  com "Abrir com…". Recarrega quando o arquivo muda. Borda esquerda arrastável (largura salva).
+  Fecha no `×`, com Esc ou `⌥⌘W`.
+- Interface limpa: nenhum texto fixo na lateral. O nome aparece numa etiqueta ao passar o mouse; segurando ⌘ ou ⌃
+  aparecem as etiquetas de todos os dots com o atalho.
+- Ícone do dot: com 1 sessão, monograma colorido; com várias, grade que se arruma sozinha (2 lado a lado,
+  3 = 2 + 1 larga, 4 = 2×2, depois 3 colunas), sessão atual acesa, célula laranja = sessão pedindo atenção.
+  Clicar numa célula vai direto para a sessão. Clique direito: nova sessão, Finder, copiar caminho, fechar.
+- Barra de sessões (`SessionBarView`) no topo do terminal, na faixa da barra de título escondida: nome do dot,
+  uma pílula por sessão (atalho, nome da tarefa vindo do título do terminal, `×`), e `+`. A pílula atual fica
+  acesa e sempre mostra o `×`; as outras mostram ao passar o mouse. Botão do meio também fecha.
+- Troca de dot/sessão por atalho ou pela lateral mostra um aviso rápido no centro (`SwitchHUD`) e o terminal
+  entra com esmaecimento curto. Atalho para sessão/dot inexistente toca o som de erro.
+- Atalhos (modelo de abas do navegador / espaços do Arc): `⌘T` nova sessão, `⌘W` fecha a sessão,
+  `⌘1…9` vai para a sessão, `⇧⌘[ / ⇧⌘]` sessão anterior/próxima; `⌘N` (ou `⌘O`) novo dot, `⌃1…9` vai para o
+  dot, `⇧⌘W` fecha o dot; `⌘B` arquivos, `⌘L` localhost, `⌥⌘W` fecha a visualização. Segurar `⌘` ou `⌃` mostra os nomes e
+  atalhos dos dots. ⌘1…9 e ⌃1…9 são tratados por código de tecla no monitor da janela.
+- **Modo workflow** (`WorkflowView.swift`, `⌘E` ou botão da lateral), inspirado no Freeform: troca a área do
+  terminal por um canvas infinito com grade de pontos de 24 pt (`CanvasStyle`). Gestos (monitor local de eventos):
+  dois dedos movem o canvas (na sessão em foco, rolam o terminal), pinça e ⌘+rolagem dão zoom no cursor, toque
+  duplo de dois dedos aproxima a sessão ou enquadra tudo, arrastar o fundo move, clique duplo no fundo enquadra.
+  Cada dot é uma área com nome, contagem e "Nova sessão"; cada sessão é um cartão com o terminal funcionando.
+  Arrastar o cabeçalho move na grade, com guias amarelas de alinhamento; a alça no canto redimensiona na grade;
+  clique duplo no cabeçalho aproxima. "Organizar" refaz o arranjo; "Ver tudo" enquadra; zoom − % + embaixo.
+  Os terminais são os mesmos objetos: entram nos cartões ao abrir o modo e voltam ao sair.
+- **Conexões**: passando o mouse num cartão aparecem 4 pontos azuis (um por lado); arrastar um até outra sessão
+  conecta. Também dá pelo botão de corrente do cabeçalho: clica e depois clica na outra sessão (Esc cancela).
+  A linha se prende ao lado mais próximo de cada cartão e mostra "Conectadas" no meio (tracejada e "Avisando…"
+  enquanto o aviso espera a sessão ficar livre); clicar nela oferece "Desconectar". Ao conectar, o Dot escreve em
+  cada sessão, em nome do usuário, quem é a outra e autoriza a conversa pelas ferramentas nativas do Claude Code
+  (ListAgents/SendMessage). O aviso só é digitado quando o claude está parado com o prompt vazio
+  (`isIdleClaudePrompt`); senão fica na fila (`Session.pendingNotices`). Por isso toda sessão nasce com
+  `claude --name <pasta>-<n>` (`Session.handle`), o nome que aparece no ListAgents. Para uma ver a outra, o Dot
+  grava a tela das sessões conectadas a cada 2 s em `~/Library/Caches/Dot/telas/<nome>.txt` (0600, pasta limpa a
+  cada abertura). Conexões não são salvas entre lançamentos.
+- **Localhost** (`LocalhostView.swift`, `⌘L` ou botão do globo acima do brain): painel à direita (no lugar da
+  pré-visualização) que lista os servidores locais ativos (`lsof` das portas em escuta do usuário + um GET para só
+  ficar quem responde HTTP; a pasta do processo diz de qual dot é, e o dot atual vem primeiro). Clicar abre a página
+  num `WKWebView` ali mesmo; só endereços locais abrem, o resto vai para o navegador padrão. Vazio oferece
+  "Pedir ao Claude para rodar o projeto" (aviso na fila da sessão atual). Largura salva.
+- **Páginas no canvas** (`WebCard.swift`): no workflow, "Abrir localhost" aparece no alto só quando há servidor
+  rodando; abre a página como cartão (mover, redimensionar, foco igual às sessões) ao lado da área do dot do projeto.
+  Servidor que para mostra aviso e a página recarrega sozinha quando ele volta. As páginas ficam vivas ao sair e
+  voltar ao workflow (`WebPage.open`), não entre lançamentos.
+- **Brain** (`Brain.swift`, `BrainView.swift`, `⌘J` ou botão do cérebro acima do workflow): memória compartilhada
+  entre todas as sessões. Por baixo, pastas e `.md` em `~/.dot/brain` ligados por `[[nome-da-nota]]`; toda sessão
+  nasce com `--add-dir ~/.dot/brain` e `--append-system-prompt` com `~/.dot/brain-sessao.md` (consultar no começo,
+  gravar o que for durável, nunca segredos). Na tela: cada pasta de primeiro nível é uma região colorida (paleta
+  fixa), cada ponto é uma nota (maior = mais ligações), cada linha é uma ligação; legenda no canto, cartão de
+  prévia ao passar o mouse, busca (⌘F), "Criar nota" pergunta a pasta. Clicar abre o editor à direita (salva
+  sozinho; o nome do arquivo é o título; `[[ligação]]` clicável cria a nota se não existir; "Ligada a" embaixo).
+  Atualiza sozinho via FSEvents quando uma sessão grava. Cada dot aberto ganha `projetos/<nome>.md` se faltar.
+- As sessões abertas são salvas (uma entrada por sessão) e reabertas no próximo lançamento.
+- Depuração (argumentos de `open build/Dot.app --args …`): `--show-tags` liga as etiquetas como se ⌘
+  estivesse pressionado; `--preview <arquivo>` abre um arquivo na visualização; `--snapshot <png>` salva a
+  janela em PNG após 4 s (funciona mesmo fora de foco; Quick Look e o fundo do terminal não saem fiéis);
+  `--hud` dispara o aviso de troca antes do snapshot; `--hittest` grava quem recebe clique na barra;
+  `--snapshot-delay <s>`; `--workflow` abre no modo workflow; `--localhost` abre o painel de localhost;
+  `--open-page <porta>` abre a página no canvas após 3 s; `--brain` abre no brain; `--brain-root <pasta>`
+  usa outro brain (teste); `--brain-open <arquivo>` abre uma nota; `--connect-first-two` conecta as 2 primeiras sessões
+  após 8 s (manda mensagens reais para elas).
+  `--dir` sobrescreve os dots salvos: guarde `defaults read dev.joao.dot openDirectories` antes.
+- Com o Stage Manager ligado, o Dot fora de foco vira miniatura e o print sai minúsculo: use `--snapshot`.
+- O `claude` roda dentro do shell de login do usuário (`-zsh -i -c claude`), para PATH/nvm/brew resolverem.
+  Quando o claude sai, a sessão vira um shell na mesma pasta; quando o shell sai, a sessão fecha.
+- Variáveis `CLAUDE*` do ambiente são removidas antes de iniciar a sessão (`Shell.environment()`).
+- Shift+Enter deve mandar ESC+CR (nova linha no prompt do Claude Code) quando o protocolo de teclado do kitty não está ligado.
+- Bell/notificação de uma sessão que não está na frente a marca em laranja (canto do ícone ou célula da grade);
+  com o app em segundo plano o ícone do Dock pula.
+
+## Arquivos
+
+- `Sources/Dot/AppDelegate.swift`: ciclo de vida, janelas.
+- `Sources/Dot/MainWindowController.swift`: janela, dots e sessões, teclado, ações do menu.
+- `Sources/Dot/SidebarView.swift`: lateral, etiquetas, semáforos, ícone/grade do dot, botões.
+- `Sources/Dot/FileTree.swift`, `FileExplorerView.swift`, `FileIcons.swift`: árvore vigiada, explorador, ícones.
+- `Sources/Dot/WorkflowView.swift`: canvas, cartões, conectores, ligações. O canvas não desenha na CPU: áreas,
+  ligações e guias são camadas e a grade (`GridView`) fica atrás, no tamanho da janela; pinça e toque duplo usam o
+  zoom nativo do `NSScrollView`.
+- `Sources/Dot/WebCard.swift`: base `CanvasCard` e o cartão de página. `LocalhostView.swift`: servidores e painel.
+- `Sources/Dot/Brain.swift`, `BrainView.swift`: pasta do brain e leitura da teia; teia, legenda, editor.
+- `Sources/Dot/SessionBarView.swift`: barra de sessões, pílulas e aviso de troca.
+- `Sources/Dot/PreviewView.swift`: pré-visualização. `DotTerminalView.swift`: terminal que aceita arquivos arrastados.
+- `Sources/Dot/Dot.swift`: `Session` (terminal + processo) e `Dot` (pasta + sessões).
+- `Sources/Dot/Shell.swift`: comando e ambiente da sessão.
+- `Sources/Dot/Theme.swift`, `MainMenu.swift`, `KeyRemapper.swift`, `Settings.swift`.
