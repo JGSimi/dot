@@ -14,8 +14,9 @@ Terminal nativo de macOS feito só para usar o Claude Code, pensado para trabalh
 - `scripts/run.sh [pasta]`: compila em release, monta `build/Dot.app`, fecha **todas** as janelas do Dot e abre de novo.
   Rodado de dentro do Dot (`TERM_PROGRAM=Dot`), só compila: relance de fora.
 - `scripts/build-app.sh [debug|release]`: só compila e monta o `.app` (assinatura ad-hoc).
-- `scripts/release.sh [versão]`: build universal, assinatura Developer ID com runtime reforçado, `dist/Dot.dmg`,
-  notarização (perfil `dot-notary` do notarytool) e staple. `DOT_SKIP_NOTARIZE=1` só assina.
+- `scripts/release.sh [versão]`: build universal, assinatura Developer ID com runtime reforçado, notarização
+  e selo do app (zip), depois `dist/Dot.dmg` assinado, notarizado e selado. Falha se a Apple recusar.
+  `DOT_SKIP_NOTARIZE=1` só assina (para testar o build com runtime reforçado sem esperar a Apple).
 - `swift scripts/make-icon.swift`: gera `Resources/AppIcon.icns`.
 - `scripts/check-ui.sh`: regras fixas de interface (raio fora de `Radius`, texto com contraste abaixo de 4,5:1,
   caixa alta, nome provisório "Sessão N"). Rodar antes de commitar; falha se alguma voltar.
@@ -23,6 +24,29 @@ Terminal nativo de macOS feito só para usar o Claude Code, pensado para trabalh
   secundário `Theme.textSecondary`, ícones `Theme.icon`/`Theme.iconMuted`. Botão é verbo + objeto.
 - Site de download: `docs/index.html` (GitHub Pages, branch `main`, pasta `/docs`); o botão aponta para
   `releases/latest/download/Dot.dmg`, então todo release precisa ter o asset com esse nome.
+
+## Lançar uma versão
+
+Repositório público `JGSimi/dot` (MIT); site em https://jgsimi.github.io/dot/. Publicar release sai para fora:
+só com o ok do João.
+
+1. Subir `CFBundleShortVersionString` em `Resources/Info.plist` (o número do build sai de `git rev-list --count`).
+2. `scripts/check-ui.sh` e conferir o app (`scripts/run.sh` fora do Dot) antes de empacotar.
+3. Commit e push da versão.
+4. `scripts/release.sh <versão>`: leva alguns minutos (duas notarizações). Termina com
+   "app e DMG notarizados e com selo".
+5. `git tag v<versão> && git push origin v<versão>`.
+6. `gh release create v<versão> dist/Dot.dmg --title "Dot <versão>" --notes "<o que mudou>"`. O asset tem de se
+   chamar `Dot.dmg`: o site baixa `releases/latest/download/Dot.dmg` e passa a entregar a versão nova sozinho.
+7. Conferir: `curl -sIL -o /dev/null -w "%{http_code}" https://github.com/JGSimi/dot/releases/latest/download/Dot.dmg`
+   dá 200.
+
+Credenciais: o certificado "Developer ID Application: Joao Simi (PDA9JTMKC5)" fica no Keychain; a notarização usa
+o perfil `dot-notary` do notarytool, também no Keychain (senha de app da conta Apple). Se o perfil sumir ou a senha
+for revogada, o João roda numa janela do terminal fora do Claude Code (com `!` a senha não chega):
+`xcrun notarytool store-credentials dot-notary --apple-id <e-mail da conta Apple> --team-id PDA9JTMKC5`,
+com uma senha de app nova de account.apple.com › Iniciar sessão e segurança › Senhas de app. Nunca pedir a senha
+no chat.
 - Sempre abrir com `open build/Dot.app`, nunca o binário direto de dentro de uma sessão Claude Code:
   o app herdaria o ambiente da sessão e morreria com o shell.
 
