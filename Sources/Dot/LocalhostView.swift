@@ -84,6 +84,10 @@ enum LocalServers {
             servers.sort { $0.port < $1.port }
             var seenPids = Set<Int32>()
             servers = servers.filter { seenPids.insert($0.pid).inserted }
+            // Porta alta aleatória (49152 ou mais) de um projeto que já tem uma porta normal é interna:
+            // é o servidor para onde a ferramenta repassa (vercel dev, netlify dev etc.), mesmo com outro título.
+            let normalDirs = Set(servers.filter { $0.port < 49152 }.compactMap { $0.directory?.path })
+            servers = servers.filter { $0.port < 49152 || !($0.directory.map { normalDirs.contains($0.path) } ?? false) }
             // Mesma página em duas portas (o `vercel dev` repassa para um servidor numa porta alta): fica a menor.
             var seenPages = Set<String>()
             servers = servers.filter { s in

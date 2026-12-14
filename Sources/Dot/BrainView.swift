@@ -426,6 +426,7 @@ final class BrainGraphView: NSView {
             energy += sp
         }
         updateZoneRadii()
+        energy += separateZones()
         ticks += 1
         if !didFit && ticks == 60 { didFit = true; fit(animated: false) }
         needsDisplay = true
@@ -433,6 +434,28 @@ final class BrainGraphView: NSView {
             timer?.invalidate(); timer = nil
             fitIfNeeded()
         }
+    }
+
+    /// Regiões não se encostam: se dois círculos se cruzam, as âncoras se afastam um pouco a cada passo
+    /// (as notas seguem a âncora). Devolve quanto ainda falta separar, para a simulação não parar antes.
+    private func separateZones() -> CGFloat {
+        var left: CGFloat = 0
+        let gap: CGFloat = 56
+        for a in zones.indices where zones[a].count > 0 {
+            for b in zones.indices where b > a && zones[b].count > 0 {
+                let ca = zones[a].drawCenter, cb = zones[b].drawCenter
+                var dx = cb.x - ca.x, dy = cb.y - ca.y
+                if dx == 0 && dy == 0 { dx = 1 }
+                let d = hypot(dx, dy)
+                let overlap = zones[a].radius + zones[b].radius + gap - d
+                guard overlap > 0 else { continue }
+                let push = min(overlap * 0.06, 6)
+                zones[a].center.x -= dx / d * push; zones[a].center.y -= dy / d * push
+                zones[b].center.x += dx / d * push; zones[b].center.y += dy / d * push
+                left += push
+            }
+        }
+        return left
     }
 
     private func fitIfNeeded() { if !didFit { didFit = true; fit(animated: false) } }
@@ -507,6 +530,13 @@ final class BrainGraphView: NSView {
             return false
         }
 
+        // Pontos das notas na tela: o nome de uma região não pode cair em cima deles.
+        let dots: [NSRect] = nodes.map { n in
+            let p = toScreen(n.pos), r = n.radius * max(0.7, min(scale, 1.3)) + 2
+            return NSRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)
+        }
+        var zoneTitles: [(rect: NSRect, text: NSAttributedString)] = []
+
         // Regiões (pastas).
         for (zi, z) in zones.enumerated() {
             let c = toScreen(z.drawCenter), r = z.radius * scale
@@ -528,8 +558,18 @@ final class BrainGraphView: NSView {
             let count = z.count == 0 ? "  vazia" : "  \(z.count)"
             title.append(NSAttributedString(string: count, attributes: [
                 .font: NSFont.systemFont(ofSize: 12), .foregroundColor: z.color.withAlphaComponent(0.6)]))
+            // Acima do círculo; se bater em nota ou em outro nome de região, abaixo; senão, do lado.
             let s = title.size()
-            title.draw(at: NSPoint(x: c.x - s.width / 2, y: rect.minY - s.height - 6))
+            let candidates = [NSPoint(x: c.x - s.width / 2, y: rect.minY - s.height - 6),
+                              NSPoint(x: c.x - s.width / 2, y: rect.maxY + 6),
+                              NSPoint(x: rect.maxX + 8, y: c.y - s.height / 2),
+                              NSPoint(x: rect.minX - 8 - s.width, y: c.y - s.height / 2)]
+            func free(_ o: NSPoint) -> Bool {
+                let tr = NSRect(origin: o, size: s).insetBy(dx: -4, dy: -2)
+                return !dots.contains { $0.intersects(tr) } && !zoneTitles.contains { $0.rect.intersects(tr) }
+            }
+            let o = candidates.first(where: free) ?? candidates[0]
+            zoneTitles.append((NSRect(origin: o, size: s), title))
         }
 
         // Ligações [[...]]: só um tipo de linha.
@@ -550,6 +590,7 @@ final class BrainGraphView: NSView {
         // Notas.
         let colors = Dictionary(uniqueKeysWithValues: zones.map { ($0.id, $0.color) })
         var labels: [(priority: Int, rect: NSRect, text: NSAttributedString)] = []
+        var labelOwner: [Int] = []
         for (i, n) in nodes.enumerated() {
             let p = toScreen(n.pos)
             guard bounds.insetBy(dx: -80, dy: -40).contains(p) else { continue }
@@ -572,13 +613,27 @@ final class BrainGraphView: NSView {
             let s = label.size()
             let pri = (n.item.id == selectedID || i == hovered) ? 3 : (lit.contains(i) ? 2 : (faded ? 0 : 1))
             labels.append((pri * 100 + n.degree, NSRect(x: p.x - s.width / 2, y: p.y + r + 4, width: s.width, height: s.height), label))
+            labelOwner.append(i)
         }
+        // Nomes das regiões por cima de tudo; os nomes das notas desviam deles.
+        for t in zoneTitles { t.text.draw(at: t.rect.origin) }
         // Nomes sem se sobrepor: os mais importantes primeiro; o que não cabe aparece ao passar o mouse.
-        var placed: [NSRect] = []
-        for l in labels.sorted(by: { $0.priority > $1.priority }) {
-            if l.priority < 200 && placed.contains(where: { $0.intersects(l.rect.insetBy(dx: -3, dy: -1)) }) { continue }
-            l.text.draw(at: l.rect.origin)
-            placed.append(l.rect)
+        // Cada nome tenta abaixo, acima, à direita e à esquerda da sua nota, sem cobrir outro nome nem outra nota.
+        var placed: [NSRect] = zoneTitles.map { $0.rect.insetBy(dx: -2, dy: -1) }
+        for k in labels.indices.sorted(by: { labels[$0].priority > labels[$1].priority }) {
+            let l = labels[k], own = labelOwner[k], d = dots[own]
+            let w = l.rect.width, h = l.rect.height
+            let candidates = [l.rect,
+                              NSRect(x: d.midX - w / 2, y: d.minY - 2 - h, width: w, height: h),
+                              NSRect(x: d.maxX + 4, y: d.midY - h / 2, width: w, height: h),
+                              NSRect(x: d.minX - 4 - w, y: d.midY - h / 2, width: w, height: h)]
+            func free(_ r: NSRect) -> Bool {
+                let t = r.insetBy(dx: -3, dy: -1)
+                return !placed.contains { $0.intersects(t) } && !dots.indices.contains { $0 != own && dots[$0].intersects(t) }
+            }
+            guard let spot = candidates.first(where: free) ?? (l.priority >= 200 ? l.rect : nil) else { continue }
+            l.text.draw(at: spot.origin)
+            placed.append(spot)
         }
 
         if let h = hovered, dragNode == nil { drawPreview(for: nodes[h]) }
