@@ -14,6 +14,15 @@ enum Brain {
     static let sessionPrompt = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dot/brain-sessao.md")
     static let regions = ["projetos", "decisoes", "aprendizados", "convencoes"]
 
+    /// Nome para mostrar: as pastas ficam sem acento no disco (os links [[...]] das sessões dependem disso),
+    /// mas a tela mostra o nome em português certo.
+    static func displayName(_ folder: String) -> String {
+        let known = ["projetos": "Projetos", "decisoes": "Decisões", "aprendizados": "Aprendizados",
+                     "convencoes": "Convenções", "pessoas": "Pessoas"]
+        if let k = known[folder.lowercased()] { return k }
+        return folder.prefix(1).uppercased() + folder.dropFirst()  // check-ui: ok (só a inicial)
+    }
+
     /// Cria a estrutura na primeira vez e (re)escreve a instrução das sessões. Não mexe no que já existe.
     static func prepare() {
         let fm = FileManager.default

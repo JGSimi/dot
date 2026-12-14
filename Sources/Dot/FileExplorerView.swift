@@ -139,7 +139,7 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             let symbol = node.isDirectory ? "folder" : "doc"
             cell.imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
-            cell.imageView?.contentTintColor = node.isDirectory ? Theme.folderTint : NSColor(white: 1, alpha: 0.45)
+            cell.imageView?.contentTintColor = node.isDirectory ? Theme.folderTint : Theme.icon
         }
         return cell
     }
@@ -188,7 +188,7 @@ final class ExplorerRowView: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 2, dy: 0)
         NSColor(white: 1, alpha: 0.09).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+        NSBezierPath(roundedRect: r, xRadius: Radius.control, yRadius: Radius.control).fill()
     }
     override var isEmphasized: Bool { get { false } set {} }
 }

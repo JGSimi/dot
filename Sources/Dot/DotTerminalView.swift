@@ -20,7 +20,7 @@ final class DotTerminalView: LocalProcessTerminalView {
         wantsLayer = true
         dropHighlight.borderColor = Theme.caret.withAlphaComponent(0.6).cgColor
         dropHighlight.borderWidth = 1.5
-        dropHighlight.cornerRadius = 8
+        dropHighlight.cornerRadius = Radius.drop
         dropHighlight.cornerCurve = .continuous
         dropHighlight.isHidden = true
         layer?.addSublayer(dropHighlight)

@@ -26,8 +26,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     var isBrain: Bool { brain != nil }
     private var screenTimer: Timer?
     private let hud = SwitchHUD()
+    private let emptyState = EmptyStateView()
     private var previewWidth = Settings.previewWidth
     private static let minTerminalWidth: CGFloat = 360
+    private static let comfortableTerminalWidth: CGFloat = 560
     private var keyMonitor: Any?
     private var commandTimer: Timer?
 
@@ -106,6 +108,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         hud.frame = content.bounds
         hud.autoresizingMask = [.width, .height]
         content.addSubview(hud)
+        emptyState.frame = content.bounds
+        emptyState.autoresizingMask = [.width, .height]
+        emptyState.isHidden = true
+        emptyState.onOpen = { [weak self] in self?.newDot(nil) }
+        emptyState.onOpenRecent = { [weak self] url in self?.open(directory: url) }
+        content.addSubview(emptyState)
         root.addSubview(content)
         root.addSubview(preview)
         root.addSubview(localhost)
@@ -140,6 +148,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         if let i = args.firstIndex(of: "--brain-open"), i + 1 < args.count {  // depuração: abre uma nota do brain
             let u = URL(fileURLWithPath: args[i + 1])
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.brain?.open(u) }
+        }
+        if args.contains("--empty") {  // depuração: fecha todas as sessões para ver a tela vazia
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self else { return }
+                for s in self.dots.flatMap({ $0.sessions }) { self.close(s) }
+            }
+        }
+        if args.contains("--canvas-keys") {  // depuração: workflow com o canvas no teclado
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.navigateCanvas(nil) }
         }
         if args.contains("--localhost") {  // depuração: abre o painel de localhost
             DispatchQueue.main.async { [weak self] in self?.toggleLocalhost(nil) }
@@ -347,8 +364,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         if dot.sessions.isEmpty {
             dots.remove(at: di)
             if dots.isEmpty {
+                // Sem fechar a janela: a tela vazia diz o que fazer.
                 Settings.openDirectories = []
-                window?.close()
+                if isWorkflow { exitWorkflow() }
+                if isBrain { exitBrain() }
+                if localhostOpen { closeLocalhost(animated: false) }
+                refresh()
                 return
             }
             if currentDot === dot { select(dots[min(di, dots.count - 1)], feedback: true) } else { refresh() }
@@ -360,6 +381,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     }
 
     private func refresh() {
+        emptyState.isHidden = !dots.isEmpty
+        if dots.isEmpty { emptyState.setRecent(Settings.lastDirectory); window?.makeFirstResponder(nil) }
         sidebar.reload(dots: dots, current: currentDot)
         sessionBar.reload(dot: currentDot)
         sidebar.workflowOn = isWorkflow
@@ -404,6 +427,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     }
 
     // MARK: - Explorador de arquivos
+
+    /// Abrir um painel à direita numa janela estreita fecha o explorador, para o terminal não ficar espremido.
+    /// (Abrir o explorador de propósito com ⌘B continua valendo.)
+    private func makeRoom(forRightPanel width: CGFloat) {
+        guard explorerVisible, let w = window?.contentView?.bounds.width else { return }
+        if w - SidebarView.width - FileExplorerView.width - width < Self.comfortableTerminalWidth {
+            explorerVisible = false
+            refresh()
+        }
+    }
 
     @objc func toggleExplorer(_ sender: Any?) {
         explorerVisible.toggle()
@@ -458,12 +491,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     // MARK: - Localhost
 
+    /// ⌥⌘E no workflow: solta a sessão em foco e passa o teclado para o canvas (setas, Return, zoom).
+    @objc func navigateCanvas(_ sender: Any?) {
+        if !isWorkflow { enterWorkflow() }
+        DispatchQueue.main.async { [weak self] in self?.workflow?.canvas.unfocusAll() }
+    }
+
     @objc func toggleLocalhost(_ sender: Any?) {
         localhostOpen ? closeLocalhost() : openLocalhost()
     }
 
     private func openLocalhost() {
         if currentDot?.previewURL != nil { closePreview(nil) }
+        makeRoom(forRightPanel: localhostWidth)
         localhostOpen = true
         localhost.projects = dots.map { ($0.name, $0.directory) }
         localhost.currentDirectory = currentDot?.directory
@@ -497,6 +537,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         if localhostOpen { closeLocalhost(animated: false) }
         guard let d = currentDot else { return }
         let wasOpen = d.previewURL != nil
+        if !wasOpen { makeRoom(forRightPanel: previewWidth) }
         d.previewURL = url
         _ = syncPreview()
         layoutPanels(animated: !wasOpen)

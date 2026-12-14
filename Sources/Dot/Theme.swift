@@ -12,7 +12,13 @@ enum Theme {
     static let canvas = NSColor(srgbRed: 0.068, green: 0.07, blue: 0.078, alpha: 1)
     static let tag = NSColor(srgbRed: 0.20, green: 0.205, blue: 0.225, alpha: 1)
     /// Raio do fundo dos ícones da lateral (canto contínuo).
-    static let tileRadius: CGFloat = 10
+    static let tileRadius: CGFloat = Radius.tile
+
+    // Texto e ícones sobre fundo escuro: todos com contraste de pelo menos 4,5:1 (texto) ou 3:1 (ícone).
+    static let textPrimary = NSColor(white: 1, alpha: 0.92)
+    static let textSecondary = NSColor(white: 1, alpha: 0.62)
+    static let icon = NSColor(white: 1, alpha: 0.62)
+    static let iconMuted = NSColor(white: 1, alpha: 0.48)
 
     /// Cor estável por nome de pasta, para o monograma da lateral.
     static func accent(for name: String) -> NSColor {
@@ -50,4 +56,28 @@ enum Theme {
         view.selectedTextBackgroundColor = selection
         view.installColors(ansi)
     }
+}
+
+/// Raios por função. Dentro de outra forma, o raio é o de fora menos a folga (canto concêntrico).
+enum Radius {
+    /// Painel flutuante (barra de ferramentas, legenda, zoom): 36 de altura, folga 5 até os botões.
+    static let panel: CGFloat = 12
+    /// Botão dentro de painel: panel - 5.
+    static let control: CGFloat = 7
+    /// Linha de lista (servidores, legenda).
+    static let row: CGFloat = 10
+    /// Fundo do ícone da lateral.
+    static let tile: CGFloat = 10
+    /// Monograma dentro do fundo do ícone (folga 5).
+    static let tileInner: CGFloat = tile - 5
+    /// Célula da grade de sessões dentro do monograma.
+    static let cell: CGFloat = 2.5
+    /// Quadradinho de cor (10 pt).
+    static let chip: CGFloat = 3
+    /// Aviso de troca de sessão.
+    static let hud: CGFloat = 16
+    /// Destaque de arrastar arquivo sobre o terminal.
+    static let drop: CGFloat = 8
+    /// Círculo ou pílula: metade da altura.
+    static func pill(_ height: CGFloat) -> CGFloat { height / 2 }
 }

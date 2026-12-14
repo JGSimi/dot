@@ -58,7 +58,7 @@ final class WorkflowView: NSView {
         v.blendingMode = .withinWindow
         v.state = .active
         v.wantsLayer = true
-        v.layer?.cornerRadius = 12
+        v.layer?.cornerRadius = Radius.panel
         v.layer?.cornerCurve = .continuous
         return v
     }
@@ -228,6 +228,9 @@ final class WorkflowView: NSView {
         if let from = canvas.linkSource, canvas.linkByClick {
             tipLabel.stringValue = "Clique na sessão que vai trabalhar com \(from.handle). Esc cancela."
             tip.isHidden = false
+        } else if canvas.nothingFocused {
+            tipLabel.stringValue = "Setas ou Tab escolhem, Return entra. + e − dão zoom, 0 mostra tudo."
+            tip.isHidden = false
         } else {
             tipLabel.stringValue = "Para conectar, passe o mouse numa sessão e arraste um ponto azul até outra."
             tip.isHidden = host.dots.flatMap(\.sessions).count < 2 || !host.connections.isEmpty
@@ -308,7 +311,7 @@ final class WorkflowView: NSView {
         zoomChanged()
     }
 
-    private func zoomStep(_ f: CGFloat) {
+    func zoomStep(_ f: CGFloat) {
         let c = scroll.contentView.bounds
         zoom(to: scroll.magnification * f, at: NSPoint(x: c.midX, y: c.midY), animated: true)
     }
@@ -321,6 +324,21 @@ final class WorkflowView: NSView {
     @objc private func zoomChanged() {
         grid.needsDisplay = true
         zoomLabel.title = "\(Int((scroll.magnification * 100).rounded()))%"
+    }
+
+    /// Traz o cartão para a tela sem mudar o zoom.
+    func revealCard(_ c: CanvasCard) {
+        guard !visibleRect(contains: c.frame) else { return }
+        let size = scroll.contentView.bounds.size
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.25
+            ctx.allowsImplicitAnimation = true
+            scroll.contentView.animator().setBoundsOrigin(NSPoint(x: c.frame.midX - size.width / 2, y: c.frame.midY - size.height / 2))
+        } completionHandler: { [weak self] in
+            guard let self else { return }
+            self.scroll.reflectScrolledClipView(self.scroll.contentView)
+            self.zoomChanged()
+        }
     }
 
     func reveal(_ session: Session) {
@@ -424,6 +442,9 @@ final class WorkflowCanvas: NSView {
     private let pendingShape = CAShapeLayer()
     private let targetRing = CAShapeLayer()
     private let guideShape = CAShapeLayer()
+    /// Anel da escolha pelo teclado (setas), antes de entrar no cartão com Return.
+    private let selectRing = CAShapeLayer()
+    private(set) weak var selectedCard: CanvasCard?
     private var hoverCard: SessionCard?
     private var hoverConnection: Int?
     private(set) var focusedPage: WebCard?
@@ -451,7 +472,7 @@ final class WorkflowCanvas: NSView {
         wires.autoresizingMask = [.width, .height]
         wires.wantsLayer = true
         addSubview(wires)
-        for l in [pendingShape, targetRing, guideShape] {
+        for l in [pendingShape, targetRing, guideShape, selectRing] {
             l.fillColor = nil
             l.actions = ["path": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
             wires.layer?.addSublayer(l)
@@ -462,6 +483,9 @@ final class WorkflowCanvas: NSView {
         pendingShape.lineDashPattern = [7, 6]
         targetRing.strokeColor = CanvasStyle.blue.cgColor
         targetRing.lineWidth = 3
+        selectRing.strokeColor = NSColor.white.cgColor
+        selectRing.lineWidth = 2
+        selectRing.lineDashPattern = [6, 4]
         guideShape.strokeColor = CanvasStyle.guide.cgColor
         guideShape.lineWidth = 1
         portLayer.frame = bounds
@@ -591,10 +615,72 @@ final class WorkflowCanvas: NSView {
 
     /// Clique no fundo: nenhum cartão em foco, a rolagem passa a mover o canvas em qualquer lugar.
     private(set) var nothingFocused = false
-    func clearNothingFocused() { nothingFocused = false }
+    func clearNothingFocused() { nothingFocused = false; select(nil) }
+
+    func select(_ card: CanvasCard?) {
+        selectedCard = card
+        updateSelectRing()
+        workflow?.updateTip()
+    }
+
+    private func updateSelectRing() {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if let c = selectedCard, c.superview === self {
+            let r = CanvasStyle.cardRadius + 6
+            selectRing.path = CGPath(roundedRect: c.frame.insetBy(dx: -6, dy: -6), cornerWidth: r, cornerHeight: r, transform: nil)
+        } else { selectRing.path = nil }
+        CATransaction.commit()
+    }
+
+    // MARK: Teclado (canvas sem cartão em foco)
+
+    override func keyDown(with event: NSEvent) {
+        let dirs: [UInt16: CGVector] = [123: CGVector(dx: -1, dy: 0), 124: CGVector(dx: 1, dy: 0),
+                                        125: CGVector(dx: 0, dy: 1), 126: CGVector(dx: 0, dy: -1)]
+        if let d = dirs[event.keyCode] { selectCard(toward: d); return }
+        if event.keyCode == 48 { selectNext(back: event.modifierFlags.contains(.shift)); return }   // Tab
+        if event.keyCode == 36 || event.keyCode == 76, let c = selectedCard { workflow?.focus(c); return }  // Return
+        switch event.charactersIgnoringModifiers {
+        case "=", "+": workflow?.zoomStep(1.25)
+        case "-": workflow?.zoomStep(1 / 1.25)
+        case "0": workflow?.fitAll(animated: true)
+        default: super.keyDown(with: event)
+        }
+    }
+
+    private var readingOrder: [CanvasCard] {
+        allCards.sorted { abs($0.frame.minX - $1.frame.minX) > 1 ? $0.frame.minX < $1.frame.minX : $0.frame.minY < $1.frame.minY }
+    }
+
+    private func selectNext(back: Bool) {
+        let list = readingOrder
+        guard !list.isEmpty else { return }
+        let i = selectedCard.flatMap { c in list.firstIndex { $0 === c } }
+        let n = i.map { (back ? $0 - 1 + list.count : $0 + 1) % list.count } ?? 0
+        select(list[n]); workflow?.revealCard(list[n])
+    }
+
+    private func selectCard(toward d: CGVector) {
+        let list = allCards
+        guard let cur = selectedCard else { if let f = readingOrder.first { select(f); workflow?.revealCard(f) }; return }
+        let p = NSPoint(x: cur.frame.midX, y: cur.frame.midY)
+        var best: (CanvasCard, CGFloat)?
+        for c in list where c !== cur {
+            let v = CGVector(dx: c.frame.midX - p.x, dy: c.frame.midY - p.y)
+            let dist = hypot(v.dx, v.dy)
+            let along = (v.dx * d.dx + v.dy * d.dy) / max(dist, 1)
+            guard along > 0.5 else { continue }
+            let score = dist * (2 - along)
+            if best == nil || score < best!.1 { best = (c, score) }
+        }
+        if let (c, _) = best { select(c); workflow?.revealCard(c) } else { NSSound.beep() }
+    }
     func unfocusAll() {
         guard !nothingFocused || focusedPage != nil else { return }
+        // O cartão que estava em foco fica escolhido: as setas seguem dali.
+        let was = focusedPage ?? cards.values.first { $0.focused }
         nothingFocused = true
+        select(was)
         focusPage(nil)
         window?.makeFirstResponder(self)
         workflow?.reload()
@@ -777,6 +863,7 @@ final class WorkflowCanvas: NSView {
     }
 
     private func updateWires() {
+        updateSelectRing()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         while wireShapes.count < connections.count {
@@ -977,7 +1064,7 @@ final class WirePill: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 11
+        layer?.cornerRadius = Radius.pill(22)
         label.font = NSFont.systemFont(ofSize: 11, weight: .medium)
         addSubview(label)
     }
@@ -1119,13 +1206,13 @@ final class GroupHeader: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        chip.cornerRadius = 4
+        chip.cornerRadius = Radius.chip
         chip.cornerCurve = .continuous
         layer?.addSublayer(chip)
         name.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
         name.textColor = NSColor(white: 1, alpha: 0.9)
         count.font = NSFont.systemFont(ofSize: 12)
-        count.textColor = NSColor(white: 1, alpha: 0.4)
+        count.textColor = Theme.textSecondary
         add.action = { [weak self] in self?.onAdd?() }
         addSubview(name); addSubview(count); addSubview(add)
     }
@@ -1203,13 +1290,13 @@ final class SessionCard: CanvasCard {
         header.layer?.backgroundColor = NSColor(white: 1, alpha: 0.04).cgColor
         header.card = self
         container.addSubview(header)
-        chip.cornerRadius = 3
+        chip.cornerRadius = Radius.chip
         chip.cornerCurve = .continuous
         header.layer?.addSublayer(chip)
         handleLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
         handleLabel.textColor = NSColor(white: 1, alpha: 0.9)
         titleLabel.font = NSFont.systemFont(ofSize: 12)
-        titleLabel.textColor = NSColor(white: 1, alpha: 0.45)
+        titleLabel.textColor = Theme.textSecondary
         titleLabel.lineBreakMode = .byTruncatingTail
         header.addSubview(handleLabel)
         header.addSubview(titleLabel)
@@ -1251,8 +1338,7 @@ final class SessionCard: CanvasCard {
         shield.isHidden = focused
         chip.backgroundColor = Theme.accent(for: dot.name).cgColor
         handleLabel.stringValue = session.handle
-        let t = session.displayTitle(fallbackNumber: number)
-        titleLabel.stringValue = t.hasPrefix("Sessão ") ? "" : t
+        titleLabel.stringValue = session.taskTitle ?? ""
         container.layer?.borderColor = focused ? CanvasStyle.blue.cgColor : NSColor(white: 1, alpha: 0.08).cgColor
         container.layer?.borderWidth = focused ? 2 : 1
         layer?.shadowOpacity = focused ? 0.5 : 0.3

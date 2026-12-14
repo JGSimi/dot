@@ -17,6 +17,10 @@ Terminal nativo de macOS feito só para usar o Claude Code, pensado para trabalh
 - `scripts/release.sh [versão]`: build universal, assinatura Developer ID com runtime reforçado, `dist/Dot.dmg`,
   notarização (perfil `dot-notary` do notarytool) e staple. `DOT_SKIP_NOTARIZE=1` só assina.
 - `swift scripts/make-icon.swift`: gera `Resources/AppIcon.icns`.
+- `scripts/check-ui.sh`: regras fixas de interface (raio fora de `Radius`, texto com contraste abaixo de 4,5:1,
+  caixa alta, nome provisório "Sessão N"). Rodar antes de commitar; falha se alguma voltar.
+- Interface: raios só de `Radius` (concêntricos: dentro de outra forma, raio de fora menos a folga); texto
+  secundário `Theme.textSecondary`, ícones `Theme.icon`/`Theme.iconMuted`. Botão é verbo + objeto.
 - Site de download: `docs/index.html` (GitHub Pages, branch `main`, pasta `/docs`); o botão aponta para
   `releases/latest/download/Dot.dmg`, então todo release precisa ter o asset com esse nome.
 - Sempre abrir com `open build/Dot.app`, nunca o binário direto de dentro de uma sessão Claude Code:
@@ -75,7 +79,8 @@ Terminal nativo de macOS feito só para usar o Claude Code, pensado para trabalh
   cada abertura). Conexões não são salvas entre lançamentos.
 - **Localhost** (`LocalhostView.swift`, `⌘L` ou botão do globo acima do brain): painel à direita (no lugar da
   pré-visualização) que lista os servidores locais ativos (`lsof` das portas em escuta do usuário + um GET para só
-  ficar quem responde HTTP; a pasta do processo diz de qual dot é, e o dot atual vem primeiro). Clicar abre a página
+  ficar quem responde uma página HTML sem erro, um por processo e um por página; a pasta do processo diz de qual
+  projeto é; a lista é agrupada por projeto, com o dot atual primeiro). Clicar abre a página
   num `WKWebView` ali mesmo; só endereços locais abrem, o resto vai para o navegador padrão. Vazio oferece
   "Pedir ao Claude para rodar o projeto" (aviso na fila da sessão atual). Largura salva.
 - **Páginas no canvas** (`WebCard.swift`): no workflow, "Abrir localhost" aparece no alto só quando há servidor
@@ -90,13 +95,19 @@ Terminal nativo de macOS feito só para usar o Claude Code, pensado para trabalh
   prévia ao passar o mouse, busca (⌘F), "Criar nota" pergunta a pasta. Clicar abre o editor à direita (salva
   sozinho; o nome do arquivo é o título; `[[ligação]]` clicável cria a nota se não existir; "Ligada a" embaixo).
   Atualiza sozinho via FSEvents quando uma sessão grava. Cada dot aberto ganha `projetos/<nome>.md` se faltar.
+- Teclado no canvas: clique no fundo ou `⌥⌘E` solta a sessão; setas/Tab escolhem o cartão (anel tracejado),
+  Return entra, `+`/`−` zoom, `0` mostra tudo. No brain, setas andam entre notas e Return abre.
+- Sem nenhum dot (fechou a última sessão), a janela fica com a tela vazia: "Abrir projeto" e reabrir o último.
+- Pastas do brain ficam sem acento no disco (links das sessões dependem disso); a tela mostra
+  `Brain.displayName` ("Decisões", "Convenções").
 - As sessões abertas são salvas (uma entrada por sessão) e reabertas no próximo lançamento.
 - Depuração (argumentos de `open build/Dot.app --args …`): `--show-tags` liga as etiquetas como se ⌘
   estivesse pressionado; `--preview <arquivo>` abre um arquivo na visualização; `--snapshot <png>` salva a
   janela em PNG após 4 s (funciona mesmo fora de foco; Quick Look e o fundo do terminal não saem fiéis);
   `--hud` dispara o aviso de troca antes do snapshot; `--hittest` grava quem recebe clique na barra;
   `--snapshot-delay <s>`; `--workflow` abre no modo workflow; `--localhost` abre o painel de localhost;
-  `--open-page <porta>` abre a página no canvas após 3 s; `--brain` abre no brain; `--brain-root <pasta>`
+  `--open-page <porta>` abre a página no canvas após 3 s; `--empty` fecha todas as sessões (tela vazia);
+  `--canvas-keys` abre o workflow com o canvas no teclado; `--brain` abre no brain; `--brain-root <pasta>`
   usa outro brain (teste); `--brain-open <arquivo>` abre uma nota; `--connect-first-two` conecta as 2 primeiras sessões
   após 8 s (manda mensagens reais para elas).
   `--dir` sobrescreve os dots salvos: guarde `defaults read dev.joao.dot openDirectories` antes.

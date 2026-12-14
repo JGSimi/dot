@@ -39,10 +39,16 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     }
 
     /// Nome curto para a barra: o título que o claude dá à tarefa, sem o símbolo de status na frente.
-    func displayTitle(fallbackNumber n: Int) -> String {
+    /// Nome da tarefa dado pelo claude; nil enquanto ele ainda não deu um.
+    var taskTitle: String? {
         let cleaned = title.drop { !$0.isLetter && !$0.isNumber }.trimmingCharacters(in: .whitespaces)
-        if cleaned.isEmpty || cleaned == "Claude Code" || cleaned == handle || exited { return exited ? "Shell" : "Sessão \(n)" }
+        if cleaned.isEmpty || cleaned == "Claude Code" || cleaned == handle || exited { return nil }
         return cleaned
+    }
+
+    /// Sem nome de tarefa ainda: "Nova sessão" (o atalho ⌘N ao lado diferencia uma da outra).
+    func displayTitle(fallbackNumber n: Int) -> String {
+        taskTitle ?? (exited ? "Shell" : "Nova sessão")
     }
 
     func stop() {

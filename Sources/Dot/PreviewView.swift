@@ -22,6 +22,7 @@ final class PreviewView: NSView {
 
     private let textScroll = NSTextView.scrollableTextView()
     private var textView: NSTextView { textScroll.documentView as! NSTextView }
+    private lazy var ruler = LineNumberRuler(textView: textView, scrollView: textScroll)
     private var quickLook: QLPreviewView?
     private let unsupported = UnsupportedView()
 
@@ -39,7 +40,7 @@ final class PreviewView: NSView {
         nameLabel.textColor = NSColor(white: 1, alpha: 0.88)
         nameLabel.lineBreakMode = .byTruncatingMiddle
         pathLabel.font = NSFont.systemFont(ofSize: 11)
-        pathLabel.textColor = NSColor(white: 1, alpha: 0.4)
+        pathLabel.textColor = Theme.textSecondary
         pathLabel.lineBreakMode = .byTruncatingHead
         header.addSubview(nameLabel)
         header.addSubview(pathLabel)
@@ -62,7 +63,16 @@ final class PreviewView: NSView {
         tv.font = Theme.font(size: 12)
         tv.textColor = Theme.foreground
         tv.isAutomaticLinkDetectionEnabled = false
-        tv.textContainer?.widthTracksTextView = true
+        // Código sem quebrar linha: rola de lado, com o número de cada linha à esquerda.
+        tv.textContainer?.widthTracksTextView = false
+        tv.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.isHorizontallyResizable = true
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textScroll.hasHorizontalScroller = true
+        textScroll.contentView.postsBoundsChangedNotifications = true
+        textScroll.verticalRulerView = ruler
+        textScroll.hasVerticalRuler = true
+        textScroll.rulersVisible = true
         body.addSubview(textScroll)
 
         unsupported.onOpenWith = { [weak self] view in self?.showOpenWithMenu(from: view) }
@@ -163,6 +173,8 @@ final class PreviewView: NSView {
             let attrs: [NSAttributedString.Key: Any] = [.font: Theme.font(size: 12), .foregroundColor: Theme.foreground]
             let keepScroll = textScroll.contentView.bounds.origin
             textView.textStorage?.setAttributedString(NSAttributedString(string: shown, attributes: attrs))
+            if let st = textView.textStorage { CodeColors.apply(to: st, ext: url.pathExtension) }
+            ruler.textChanged()
             textScroll.contentView.scroll(to: keepScroll)
         case .quickLook:
             let ql = quickLook ?? {
@@ -259,7 +271,7 @@ final class UnsupportedView: NSView {
         title.textColor = NSColor(white: 1, alpha: 0.85)
         title.alignment = .center
         detail.font = NSFont.systemFont(ofSize: 12)
-        detail.textColor = NSColor(white: 1, alpha: 0.45)
+        detail.textColor = Theme.textSecondary
         detail.alignment = .center
         button.bezelStyle = .rounded
         button.controlSize = .large
@@ -308,10 +320,10 @@ final class HeaderButton: HoverView {
 
     init(symbol: String, label: String) {
         super.init(frame: .zero)
-        highlight.cornerRadius = 7
+        highlight.cornerRadius = Radius.control
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
-        icon.contentTintColor = NSColor(white: 1, alpha: 0.5)
+        icon.contentTintColor = Theme.icon
         addSubview(icon)
         toolTip = label
         setAccessibilityLabel(label)
@@ -346,5 +358,113 @@ final class PreviewDivider: NSView {
         let x = event.locationInWindow.x
         onDrag?(lastX - x)
         lastX = x
+    }
+}
+
+// MARK: - Números de linha e cores de código
+
+/// Régua com o número de cada linha, ao lado do texto da pré-visualização.
+final class LineNumberRuler: NSRulerView {
+    private var lineStarts: [Int] = [0]
+    private weak var textView: NSTextView?
+
+    init(textView: NSTextView, scrollView: NSScrollView) {
+        self.textView = textView
+        super.init(scrollView: scrollView, orientation: .verticalRuler)
+        clientView = textView
+        ruleThickness = 44
+        NotificationCenter.default.addObserver(self, selector: #selector(textChanged), name: NSText.didChangeNotification, object: textView)
+        NotificationCenter.default.addObserver(self, selector: #selector(redraw), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc func textChanged() {
+        let s = (textView?.string ?? "") as NSString
+        var starts = [0]
+        var i = 0
+        while i < s.length {
+            let r = s.lineRange(for: NSRange(location: i, length: 0))
+            i = NSMaxRange(r)
+            if i < s.length || (i == s.length && s.length > 0 && s.character(at: s.length - 1) == 10) { starts.append(i) }
+        }
+        lineStarts = starts
+        let digits = max(2, String(starts.count).count)
+        ruleThickness = CGFloat(digits) * 8 + 20
+        needsDisplay = true
+    }
+
+    @objc private func redraw() { needsDisplay = true }
+
+    override func drawHashMarksAndLabels(in rect: NSRect) {
+        guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
+        Theme.background.setFill()
+        bounds.fill()
+        let visible = scrollView?.contentView.bounds ?? .zero
+        let glyphs = lm.glyphRange(forBoundingRect: visible, in: tc)
+        let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular),
+                                                    .foregroundColor: Theme.textSecondary]
+        // Primeira linha visível por busca binária.
+        var lo = 0, hi = lineStarts.count - 1
+        while lo < hi { let m = (lo + hi + 1) / 2; if lineStarts[m] <= chars.location { lo = m } else { hi = m - 1 } }
+        var line = lo
+        let inset = tv.textContainerInset.height
+        while line < lineStarts.count, lineStarts[line] <= NSMaxRange(chars) {
+            let start = lineStarts[line]
+            let g = lm.glyphIndexForCharacter(at: min(start, max(0, (tv.string as NSString).length - 1)))
+            var r = lm.lineFragmentRect(forGlyphAt: g, effectiveRange: nil)
+            if start >= (tv.string as NSString).length { r = lm.extraLineFragmentRect }
+            let y = r.minY + inset - visible.minY
+            let label = "\(line + 1)" as NSString
+            let size = label.size(withAttributes: attrs)
+            label.draw(at: NSPoint(x: ruleThickness - size.width - 10, y: y + (r.height - size.height) / 2), withAttributes: attrs)
+            line += 1
+        }
+    }
+}
+
+/// Cores simples para código: comentários, textos, números e palavras-chave. Markdown: títulos em negrito.
+enum CodeColors {
+    static let comment = NSColor(srgbRed: 0.50, green: 0.55, blue: 0.60, alpha: 1)
+    static let string = NSColor(srgbRed: 0.64, green: 0.80, blue: 0.50, alpha: 1)
+    static let number = NSColor(srgbRed: 0.90, green: 0.70, blue: 0.45, alpha: 1)
+    static let keyword = NSColor(srgbRed: 0.78, green: 0.55, blue: 0.90, alpha: 1)
+    static let heading = NSColor(srgbRed: 0.93, green: 0.62, blue: 0.48, alpha: 1)
+
+    private static let keywords = ["func", "let", "var", "if", "else", "for", "while", "return", "import", "class", "struct",
+        "enum", "case", "switch", "guard", "self", "true", "false", "nil", "null", "undefined", "const", "function", "export",
+        "default", "from", "async", "await", "def", "in", "is", "not", "and", "or", "new", "this", "type", "interface",
+        "public", "private", "static", "final", "extends", "implements", "try", "catch", "throw", "throws", "None", "True",
+        "False", "package", "fn", "pub", "mut", "impl", "use", "mod", "match", "select", "where", "insert", "update", "delete"]
+    private static let codeExts: Set<String> = ["swift", "js", "jsx", "ts", "tsx", "mjs", "cjs", "py", "rb", "go", "rs", "java",
+        "kt", "c", "h", "cpp", "hpp", "m", "cs", "php", "sh", "zsh", "bash", "sql", "css", "scss", "json", "yml", "yaml", "toml", "html", "vue", "svelte"]
+    private static let rKeyword = try! NSRegularExpression(pattern: "\\b(" + keywords.joined(separator: "|") + ")\\b")
+    private static let rNumber = try! NSRegularExpression(pattern: "\\b\\d+(\\.\\d+)?\\b")
+    private static let rString = try! NSRegularExpression(pattern: "\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\])*`")
+    private static let rSlashComment = try! NSRegularExpression(pattern: "//[^\\n]*|/\\*[\\s\\S]*?\\*/")
+    private static let rHashComment = try! NSRegularExpression(pattern: "(^|\\s)#[^\\n]*", options: [.anchorsMatchLines])
+    private static let rHeading = try! NSRegularExpression(pattern: "^#{1,6} [^\\n]*", options: [.anchorsMatchLines])
+
+    static func apply(to storage: NSTextStorage, ext: String) {
+        let e = ext.lowercased()
+        let all = NSRange(location: 0, length: storage.length)
+        guard storage.length < 400_000 else { return }
+        if e == "md" || e == "markdown" {
+            rHeading.enumerateMatches(in: storage.string, range: all) { m, _, _ in
+                guard let r = m?.range else { return }
+                storage.addAttributes([.foregroundColor: heading, .font: NSFontManager.shared.convert(Theme.font(size: 12), toHaveTrait: .boldFontMask)], range: r)
+            }
+            return
+        }
+        guard codeExts.contains(e) else { return }
+        func paint(_ re: NSRegularExpression, _ c: NSColor) {
+            re.enumerateMatches(in: storage.string, range: all) { m, _, _ in if let r = m?.range { storage.addAttribute(.foregroundColor, value: c, range: r) } }
+        }
+        paint(rNumber, number)
+        paint(rKeyword, keyword)
+        paint(rString, string)
+        let hash: Set<String> = ["py", "rb", "sh", "zsh", "bash", "yml", "yaml", "toml"]
+        paint(hash.contains(e) ? rHashComment : rSlashComment, comment)
     }
 }

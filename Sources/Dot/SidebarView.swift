@@ -102,7 +102,8 @@ final class SidebarView: NSView {
     private func publishTags() {
         var tags: [NameTag] = []
         if commandHeld {
-            tags = items.compactMap { tag(for: $0) }
+            // Segurando ⌘ ou ⌃: o nome e o atalho de tudo na lateral, dots e botões.
+            tags = (items + [addButton, localhostButton, brainButton, workflowButton, finderButton]).compactMap { tag(for: $0) }
         } else if let h = hovered, h.superview === self, let t = tag(for: h) {
             tags = [t]
         }
@@ -144,7 +145,7 @@ final class NameOverlayView: NSView {
         ]
         let keyAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .regular),
-            .foregroundColor: NSColor(white: 1, alpha: 0.45),
+            .foregroundColor: Theme.textSecondary,
         ]
         for tag in tags {
             let title = NSAttributedString(string: tag.title, attributes: titleAttrs)
@@ -310,7 +311,7 @@ final class DotItemView: HoverView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         // Raios concêntricos: fundo de 32px com raio 10; conteúdo a 5-6px da borda leva raio ~5.
-        badge.cornerRadius = Theme.tileRadius - 5
+        badge.cornerRadius = Radius.tileInner
         badge.cornerCurve = .continuous
         layer?.addSublayer(badge)
 
@@ -341,7 +342,7 @@ final class DotItemView: HoverView {
         letter.isHidden = multi
         badge.backgroundColor = accent.cgColor
         badge.opacity = selected ? 1 : 0.75
-        letter.stringValue = String(dot.name.filter { $0.isLetter || $0.isNumber }.prefix(1)).uppercased()
+        letter.stringValue = String(dot.name.filter { $0.isLetter || $0.isNumber }.prefix(1)).uppercased()  // check-ui: ok (monograma de uma letra)
 
         while cells.count > (multi ? n : 0) {
             cells.removeLast().removeFromSuperlayer()
@@ -350,7 +351,7 @@ final class DotItemView: HoverView {
         while cells.count < (multi ? n : 0) {
             let c = CALayer()
             c.cornerCurve = .continuous
-            c.cornerRadius = 2.5
+            c.cornerRadius = Radius.cell
             layer?.insertSublayer(c, below: attention)
             cells.append(c)
             let t = CATextLayer()
@@ -416,7 +417,7 @@ final class DotItemView: HoverView {
         let b = bounds.insetBy(dx: 6, dy: 6)
         badge.frame = b
         attention.frame = NSRect(x: bounds.maxX - 9, y: 0, width: 9, height: 9)
-        attention.cornerRadius = 4.5
+        attention.cornerRadius = Radius.pill(9)
         let area = bounds.insetBy(dx: 5, dy: 5)
         for (c, f) in zip(cells, gridFrames(count: cells.count, in: area)) {
             c.frame = f
@@ -488,7 +489,7 @@ final class IconButton: HoverView {
         super.init(frame: .zero)
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
             .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
-        icon.contentTintColor = NSColor(white: 1, alpha: 0.45)
+        icon.contentTintColor = Theme.icon
         addSubview(icon)
         setAccessibilityLabel(label)
         setAccessibilityRole(.button)
@@ -498,7 +499,7 @@ final class IconButton: HoverView {
 
     override func refreshHighlight() {
         highlight.backgroundColor = NSColor(white: 1, alpha: isOn ? 0.14 : (hovering ? 0.07 : 0)).cgColor
-        icon.contentTintColor = NSColor(white: 1, alpha: (hovering || isOn) ? 0.85 : 0.45)
+        icon.contentTintColor = (hovering || isOn) ? Theme.textPrimary : Theme.icon
     }
 
     override func layout() {

@@ -79,7 +79,7 @@ final class SessionPill: HoverView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        highlight.cornerRadius = 8
+        highlight.cornerRadius = Radius.control
         number.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         title.font = NSFont.systemFont(ofSize: 12)
         title.lineBreakMode = .byTruncatingTail
@@ -88,7 +88,7 @@ final class SessionPill: HoverView {
         close.action = { [weak self] in if let s = self?.session { self?.onClose?(s) } }
         addSubview(close)
         attention.backgroundColor = Theme.caret.cgColor
-        attention.cornerRadius = 3
+        attention.cornerRadius = Radius.chip
         layer?.addSublayer(attention)
     }
 
@@ -164,11 +164,11 @@ final class SwitchHUD: NSView {
         blur.blendingMode = .withinWindow
         blur.state = .active
         blur.wantsLayer = true
-        blur.layer?.cornerRadius = 16
+        blur.layer?.cornerRadius = Radius.hud
         blur.layer?.cornerCurve = .continuous
         blur.layer?.masksToBounds = true
         addSubview(blur)
-        badge.cornerRadius = 9
+        badge.cornerRadius = Radius.pill(18)
         badge.cornerCurve = .continuous
         blur.layer?.addSublayer(badge)
         letter.font = NSFont.systemFont(ofSize: 18, weight: .bold)
@@ -179,7 +179,7 @@ final class SwitchHUD: NSView {
         title.alignment = .center
         title.lineBreakMode = .byTruncatingTail
         subtitle.font = NSFont.systemFont(ofSize: 12)
-        subtitle.textColor = NSColor(white: 1, alpha: 0.55)
+        subtitle.textColor = Theme.textSecondary
         subtitle.alignment = .center
         subtitle.lineBreakMode = .byTruncatingTail
         for v in [letter, title, subtitle] { blur.addSubview(v) }
@@ -194,13 +194,11 @@ final class SwitchHUD: NSView {
     func flash(dot: Dot, session: Session) {
         let n = (dot.sessions.firstIndex { $0 === session } ?? 0) + 1
         badge.backgroundColor = Theme.accent(for: dot.name).cgColor
-        letter.stringValue = String(dot.name.filter { $0.isLetter || $0.isNumber }.prefix(1)).uppercased()
+        letter.stringValue = String(dot.name.filter { $0.isLetter || $0.isNumber }.prefix(1)).uppercased()  // check-ui: ok (monograma de uma letra)
         title.stringValue = dot.name
         // Sem repetir: o nome da tarefa só entra quando o claude já deu um.
-        let name = session.displayTitle(fallbackNumber: n)
-        let hasName = name != "Sessão \(n)"
-        let position = dot.sessions.count > 1 ? "Sessão \(n) de \(dot.sessions.count)" : ""
-        subtitle.stringValue = [position, hasName ? name : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let position = dot.sessions.count > 1 ? "\(n) de \(dot.sessions.count) sessões" : ""
+        subtitle.stringValue = [position, session.taskTitle ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         layoutBox()
         hideWork?.cancel()
         isHidden = false

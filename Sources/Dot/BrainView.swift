@@ -35,7 +35,7 @@ final class BrainView: NSView, NSSearchFieldDelegate {
         toolbar.blendingMode = .withinWindow
         toolbar.state = .active
         toolbar.wantsLayer = true
-        toolbar.layer?.cornerRadius = 12
+        toolbar.layer?.cornerRadius = Radius.panel
         toolbar.layer?.cornerCurve = .continuous
         addSubview(toolbar)
 
@@ -61,7 +61,7 @@ final class BrainView: NSView, NSSearchFieldDelegate {
         legend.blendingMode = .withinWindow
         legend.state = .active
         legend.wantsLayer = true
-        legend.layer?.cornerRadius = 12
+        legend.layer?.cornerRadius = Radius.panel
         legend.layer?.cornerCurve = .continuous
         legend.onZone = { [weak self] z in self?.graph.focus(on: z.id) }
         addSubview(legend)
@@ -296,7 +296,7 @@ final class BrainGraphView: NSView {
         var zs: [Zone] = folders.sorted { a, b in
             let ka = Brain.regions.firstIndex(of: a.id) ?? 99, kb = Brain.regions.firstIndex(of: b.id) ?? 99
             return ka != kb ? ka < kb : a.name.localizedStandardCompare(b.name) == .orderedAscending
-        }.map { Zone(id: $0.id, name: $0.name, url: $0.url, color: colors[$0.id] ?? Brain.looseColor, center: .zero, radius: 50, count: 0) }
+        }.map { Zone(id: $0.id, name: Brain.displayName($0.name), url: $0.url, color: colors[$0.id] ?? Brain.looseColor, center: .zero, radius: 50, count: 0) }
         if notes.contains(where: { $0.region.isEmpty }) {
             zs.insert(Zone(id: "", name: "Soltas", url: Brain.root, color: Brain.looseColor, center: .zero, radius: 50, count: 0), at: 0)
         }
@@ -593,6 +593,27 @@ final class BrainGraphView: NSView {
     }
 
     /// Se a nota estiver fora da vista (por exemplo, atrás do editor), centraliza nela.
+    private func selectNote(toward d: CGVector) {
+        guard !nodes.isEmpty else { return }
+        guard let id = selectedID, let cur = index[id] else {
+            // Nada selecionado: começa pela nota com mais ligações.
+            selectedID = nodes.max { $0.degree < $1.degree }?.item.id
+            ensureVisible(selectedID); return
+        }
+        let p = nodes[cur].pos
+        var best: (Int, CGFloat)?
+        for (i, n) in nodes.enumerated() where i != cur {
+            let v = CGVector(dx: n.pos.x - p.x, dy: n.pos.y - p.y)
+            let dist = hypot(v.dx, v.dy)
+            guard dist > 0 else { continue }
+            let along = (v.dx * d.dx + v.dy * d.dy) / dist
+            guard along > 0.5 else { continue }       // dentro de um cone de 60° para o lado
+            let score = dist * (2 - along)
+            if best == nil || score < best!.1 { best = (i, score) }
+        }
+        if let (i, _) = best { selectedID = nodes[i].item.id; ensureVisible(selectedID) } else { NSSound.beep() }
+    }
+
     func ensureVisible(_ id: String?) {
         guard let id, let i = index[id] else { return }
         if !bounds.insetBy(dx: 40, dy: 40).contains(toScreen(nodes[i].pos)) { focus(on: id) }
@@ -608,21 +629,21 @@ final class BrainGraphView: NSView {
         let text = NSMutableAttributedString(string: n.item.name + "\n", attributes: [
             .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.white])
         text.append(NSAttributedString(string: "\(folder) · \(links)", attributes: [
-            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(white: 1, alpha: 0.5)]))
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: Theme.textSecondary]))
         if !body.isEmpty {
             let para = NSMutableParagraphStyle(); para.paragraphSpacingBefore = 6; para.lineBreakMode = .byTruncatingTail
             text.append(NSAttributedString(string: "\n" + body, attributes: [
                 .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(white: 1, alpha: 0.72), .paragraphStyle: para]))
         } else {
             text.append(NSAttributedString(string: "\nNota vazia", attributes: [
-                .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(white: 1, alpha: 0.4)]))
+                .font: NSFont.systemFont(ofSize: 11), .foregroundColor: Theme.textSecondary]))
         }
         let maxW: CGFloat = 280
         let size = text.boundingRect(with: NSSize(width: maxW, height: 200), options: [.usesLineFragmentOrigin]).size
         var box = NSRect(x: mouse.x + 16, y: mouse.y + 16, width: ceil(size.width) + 24, height: min(ceil(size.height), 200) + 20)
         if box.maxX > bounds.maxX - 8 { box.origin.x = mouse.x - box.width - 16 }
         if box.maxY > bounds.maxY - 8 { box.origin.y = mouse.y - box.height - 16 }
-        let path = NSBezierPath(roundedRect: box, xRadius: 10, yRadius: 10)
+        let path = NSBezierPath(roundedRect: box, xRadius: Radius.row, yRadius: Radius.row)
         NSColor(white: 0.13, alpha: 0.97).setFill()
         path.fill()
         NSColor(white: 1, alpha: 0.08).setStroke()
@@ -726,6 +747,11 @@ final class BrainGraphView: NSView {
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { brain?.closeEditor(); return }
         if event.charactersIgnoringModifiers == "f" && event.modifierFlags.contains(.command) { brain?.focusSearch(); return }
+        // Teclado: setas andam de nota em nota (para o lado apertado), Return abre a nota.
+        let dirs: [UInt16: CGVector] = [123: CGVector(dx: -1, dy: 0), 124: CGVector(dx: 1, dy: 0),
+                                        125: CGVector(dx: 0, dy: isFlipped ? 1 : -1), 126: CGVector(dx: 0, dy: isFlipped ? -1 : 1)]
+        if let d = dirs[event.keyCode] { selectNote(toward: d); return }
+        if event.keyCode == 36 || event.keyCode == 76, let id = selectedID, let i = index[id] { brain?.open(nodes[i].item.url); return }
         super.keyDown(with: event)
     }
 
@@ -803,11 +829,11 @@ final class BrainLegend: NSVisualEffectView {
         var action: (() -> Void)?
         init(color: NSColor, title: String, detail: String) {
             super.init(frame: .zero)
-            highlight.cornerRadius = 7
+            highlight.cornerRadius = Radius.control
             let dot = NSView(frame: NSRect(x: 8, y: 7, width: 10, height: 10))
             dot.wantsLayer = true
             dot.layer?.backgroundColor = color.cgColor
-            dot.layer?.cornerRadius = 5
+            dot.layer?.cornerRadius = Radius.pill(10)
             addSubview(dot)
             let t = NSTextField(labelWithString: title)
             t.font = NSFont.systemFont(ofSize: 12)
@@ -817,7 +843,7 @@ final class BrainLegend: NSVisualEffectView {
             addSubview(t)
             let d = NSTextField(labelWithString: detail)
             d.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            d.textColor = NSColor(white: 1, alpha: 0.4)
+            d.textColor = Theme.textSecondary
             d.alignment = .right
             d.frame = NSRect(x: 140, y: (24 - 14) / 2, width: 50, height: 14)
             addSubview(d)
@@ -841,7 +867,7 @@ final class BrainLegend: NSVisualEffectView {
             super.init(frame: .zero)
             let t = NSTextField(labelWithString: text)
             t.font = NSFont.systemFont(ofSize: 11)
-            t.textColor = NSColor(white: 1, alpha: 0.55)
+            t.textColor = Theme.textSecondary
             t.sizeToFit()
             t.frame.origin = NSPoint(x: 26, y: (18 - t.frame.height) / 2)
             addSubview(t)
@@ -872,7 +898,7 @@ final class BrainEditor: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     private let folderLabel = NSTextField(labelWithString: "")
     private let titleField = NSTextField()
     private let status = NSTextField(labelWithString: "")
-    private let mentionButton = HeaderButton(symbol: "at", label: "Mencionar na sessão")
+    private let mentionButton = TextButton(symbol: "at", title: "Mencionar na sessão")
     private let closeButton = HeaderButton(symbol: "xmark", label: "Fechar nota (Esc)")
     private let scroll = NSScrollView()
     private let text = NSTextView()
@@ -889,14 +915,14 @@ final class BrainEditor: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         wantsLayer = true
         layer?.backgroundColor = Theme.background.cgColor
 
-        chip.cornerRadius = 3
+        chip.cornerRadius = Radius.chip
         chip.cornerCurve = .continuous
         layer?.addSublayer(chip)
         folderLabel.font = NSFont.systemFont(ofSize: 12)
-        folderLabel.textColor = NSColor(white: 1, alpha: 0.45)
+        folderLabel.textColor = Theme.textSecondary
         addSubview(folderLabel)
         status.font = NSFont.systemFont(ofSize: 11)
-        status.textColor = NSColor(white: 1, alpha: 0.35)
+        status.textColor = Theme.textSecondary
         addSubview(status)
         mentionButton.action = { [weak self] in if let u = self?.url { self?.brain?.mention(u) } }
         closeButton.action = { [weak self] in self?.brain?.closeEditor() }
@@ -937,7 +963,7 @@ final class BrainEditor: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         addSubview(scroll)
 
         linksTitle.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        linksTitle.textColor = NSColor(white: 1, alpha: 0.4)
+        linksTitle.textColor = Theme.textSecondary
         addSubview(linksTitle)
         linksRow.onOpen = { [weak self] u in
             if u.pathExtension.lowercased() == "md" { self?.brain?.open(u) }
@@ -960,7 +986,8 @@ final class BrainEditor: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         folderLabel.sizeToFit()
         folderLabel.frame.origin = NSPoint(x: pad + 16, y: 26 - folderLabel.frame.height / 2)
         closeButton.frame = NSRect(x: w - pad - 22, y: 14, width: 24, height: 24)
-        mentionButton.frame = NSRect(x: closeButton.frame.minX - 28, y: 14, width: 24, height: 24)
+        mentionButton.sizeToFit()
+        mentionButton.frame = NSRect(x: closeButton.frame.minX - 6 - mentionButton.frame.width, y: 13, width: mentionButton.frame.width, height: 26)
         status.sizeToFit()
         status.frame.origin = NSPoint(x: mentionButton.frame.minX - 10 - status.frame.width, y: 26 - status.frame.height / 2)
         titleField.frame = NSRect(x: pad - 2, y: 48, width: w - pad * 2 + 4, height: 30)
@@ -994,7 +1021,8 @@ final class BrainEditor: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         let folder = u.deletingLastPathComponent().standardizedFileURL.path
         let rel = folder == rootPath ? "" : String(folder.dropFirst(rootPath.count + 1))
         let region = rel.components(separatedBy: "/").first ?? ""
-        folderLabel.stringValue = rel.isEmpty ? "Brain" : rel.replacingOccurrences(of: "/", with: " › ")
+        folderLabel.stringValue = rel.isEmpty ? "Brain" : rel.split(separator: "/").enumerated()
+            .map { $0.offset == 0 ? Brain.displayName(String($0.element)) : String($0.element) }.joined(separator: " › ")
         chip.backgroundColor = (region.isEmpty ? NSColor(white: 0.85, alpha: 1) : Theme.accent(for: region)).cgColor
         window?.makeFirstResponder(text)
         text.setSelectedRange(NSRange(location: 0, length: 0))
@@ -1121,7 +1149,7 @@ final class BrainEditor: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             storage.addAttribute(.foregroundColor, value: NSColor(srgbRed: 0.6, green: 0.8, blue: 0.75, alpha: 1), range: m.range)
         }
         for m in Self.bullet.matches(in: s, range: full) {
-            storage.addAttribute(.foregroundColor, value: NSColor(white: 1, alpha: 0.4), range: m.range(at: 1))
+            storage.addAttribute(.foregroundColor, value: Theme.textSecondary, range: m.range(at: 1))
         }
         for m in Brain.linkRegex.matches(in: s, range: full) {
             let name = (s as NSString).substring(with: m.range(at: 1))
@@ -1176,6 +1204,8 @@ final class LinkPillsView: NSView {
 final class TextButton: HoverView {
     var action: (() -> Void)?
     var filled = false { didSet { refreshHighlight() } }
+    /// Ação principal da tela: cor de destaque.
+    var primary = false { didSet { refreshHighlight() } }
     var title: String {
         get { label.stringValue }
         set { label.stringValue = newValue; setAccessibilityLabel(newValue); needsLayout = true }
@@ -1187,7 +1217,7 @@ final class TextButton: HoverView {
     init(symbol: String?, title: String) {
         hasIcon = symbol != nil
         super.init(frame: .zero)
-        highlight.cornerRadius = 8
+        highlight.cornerRadius = Radius.control
         label.stringValue = title
         label.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         label.textColor = NSColor(white: 1, alpha: 0.85)
@@ -1223,6 +1253,12 @@ final class TextButton: HoverView {
 
     override func refreshHighlight() {
         super.refreshHighlight()
+        if primary {
+            highlight.backgroundColor = (hovering ? Theme.caret.blended(withFraction: 0.12, of: .white) ?? Theme.caret : Theme.caret).cgColor
+            label.textColor = NSColor(white: 0.08, alpha: 1)
+            icon.contentTintColor = NSColor(white: 0.08, alpha: 1)
+            return
+        }
         let base: CGFloat = filled ? 0.07 : 0.1
         highlight.backgroundColor = NSColor(white: 1, alpha: hovering ? base + 0.08 : base).cgColor
     }

@@ -36,6 +36,8 @@ enum MainMenu {
         view.addItem(withTitle: "Localhost", action: #selector(MainWindowController.toggleLocalhost(_:)), keyEquivalent: "l")
         view.addItem(withTitle: "Brain", action: #selector(MainWindowController.toggleBrain(_:)), keyEquivalent: "j")
         view.addItem(withTitle: "Modo workflow", action: #selector(MainWindowController.toggleWorkflow(_:)), keyEquivalent: "e")
+        view.addItem(withTitle: "Navegar pelo canvas com o teclado", action: #selector(MainWindowController.navigateCanvas(_:)), keyEquivalent: "e")
+            .keyEquivalentModifierMask = [.command, .option]
         view.addItem(withTitle: "Mostrar ou ocultar arquivos", action: #selector(MainWindowController.toggleExplorer(_:)), keyEquivalent: "b")
         view.addItem(withTitle: "Fechar visualização", action: #selector(MainWindowController.closePreview(_:)), keyEquivalent: "w")
             .keyEquivalentModifierMask = [.command, .option]
@@ -59,7 +61,7 @@ enum MainMenu {
             .keyEquivalentModifierMask = [.command, .shift]
         sessions.addItem(.separator())
         for i in 1...9 {
-            let item = sessions.addItem(withTitle: "Sessão \(i)", action: #selector(MainWindowController.selectSessionByTag(_:)), keyEquivalent: "\(i)")
+            let item = sessions.addItem(withTitle: "Ir para a sessão \(i)", action: #selector(MainWindowController.selectSessionByTag(_:)), keyEquivalent: "\(i)")
             item.tag = i
         }
         add(sessions, title: "Sessões", to: main)

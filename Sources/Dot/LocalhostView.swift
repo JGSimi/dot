@@ -61,9 +61,17 @@ enum LocalServers {
                 URLSession.shared.dataTask(with: req) { data, response, error in
                     defer { group.leave() }
                     let key = "\(port):\(p.pid)"
-                    guard response is HTTPURLResponse else {
+                    // Só entra o que abre uma página: resposta HTML sem erro (redirecionamento já foi seguido).
+                    // Fica de fora porta interna de ferramenta (API em JSON, canal de log, porta auxiliar com 401).
+                    guard let http = response as? HTTPURLResponse else {
                         // Sem resposta por tempo esgotado pode ser servidor subindo: tenta de novo na próxima.
                         if (error as NSError?)?.code != NSURLErrorTimedOut { lock.lock(); probed[key] = (false, nil); lock.unlock() }
+                        return
+                    }
+                    let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+                    guard http.statusCode < 400, type.contains("html") else {
+                        // Erro 5xx pode ser o servidor compilando: pergunta de novo depois.
+                        if http.statusCode < 500 { lock.lock(); probed[key] = (false, nil); lock.unlock() }
                         return
                     }
                     let html = data.map { String(decoding: $0.prefix(65_536), as: UTF8.self) } ?? ""
@@ -72,7 +80,16 @@ enum LocalServers {
                 }.resume()
             }
             group.wait()
+            // Um processo com várias portas de página aparece uma vez só, na menor porta.
             servers.sort { $0.port < $1.port }
+            var seenPids = Set<Int32>()
+            servers = servers.filter { seenPids.insert($0.pid).inserted }
+            // Mesma página em duas portas (o `vercel dev` repassa para um servidor numa porta alta): fica a menor.
+            var seenPages = Set<String>()
+            servers = servers.filter { s in
+                guard let t = s.title, let d = s.directory?.path else { return true }
+                return seenPages.insert(d + "|" + t).inserted
+            }
             DispatchQueue.main.async { completion(servers) }
         }
     }
@@ -180,7 +197,7 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
         address.isBordered = false
         address.focusRingType = .none
         address.wantsLayer = true
-        address.layer?.cornerRadius = 7
+        address.layer?.cornerRadius = Radius.control
         address.layer?.cornerCurve = .continuous
         address.placeholderString = "localhost:3000"
         address.delegate = self
@@ -198,7 +215,7 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
         emptyTitle.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
         emptyTitle.textColor = NSColor(white: 1, alpha: 0.9)
         emptyText.font = NSFont.systemFont(ofSize: 12)
-        emptyText.textColor = NSColor(white: 1, alpha: 0.6)
+        emptyText.textColor = Theme.textSecondary
         askButton.action = { [weak self] in self?.onAskToRun?() }
         empty.addSubview(emptyTitle); empty.addSubview(emptyText); empty.addSubview(askButton)
         addSubview(empty)
@@ -254,25 +271,38 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
     private func rebuildList() {
         list.subviews.forEach { $0.removeFromSuperview() }
         let cur = currentDirectory?.standardizedFileURL.path
-        // O projeto do dot atual primeiro, depois os outros dots, depois o resto.
-        let sorted = servers.sorted { a, b in
-            func rank(_ s: LocalServer) -> Int {
-                guard let p = project(for: s) else { return 2 }
-                return p.directory.standardizedFileURL.path == cur ? 0 : 1
-            }
-            return rank(a) != rank(b) ? rank(a) < rank(b) : a.port < b.port
+        // Agrupado por projeto: o dot atual primeiro, depois os outros dots, depois o resto.
+        struct Group { var name: String; var color: NSColor?; var rank: Int; var servers: [LocalServer] }
+        var groups: [String: Group] = [:]
+        for srv in servers {
+            let p = project(for: srv)
+            let name = p?.name ?? srv.directory?.lastPathComponent ?? "Outros"
+            let rank = p == nil ? 2 : (p!.directory.standardizedFileURL.path == cur ? 0 : 1)
+            groups[name, default: Group(name: name, color: p.map { Theme.accent(for: $0.name) }, rank: rank, servers: [])].servers.append(srv)
         }
-        var y: CGFloat = 8
+        let ordered = groups.values.sorted { $0.rank != $1.rank ? $0.rank < $1.rank : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        var y: CGFloat = 4
         let w = max(listScroll.contentSize.width, 200)
-        for s in sorted {
-            let p = project(for: s)
-            let row = ServerRow(server: s, projectName: p?.name ?? s.directory?.lastPathComponent,
-                                color: p.map { Theme.accent(for: $0.name) }, isCurrent: p?.directory.standardizedFileURL.path == cur)
-            row.action = { [weak self] in self?.open(s.url) }
-            row.frame = NSRect(x: 8, y: y, width: w - 16, height: 58)
-            row.autoresizingMask = [.width]
-            list.addSubview(row)
-            y += 62
+        for g in ordered {
+            let head = GroupLabel(name: g.name, detail: g.rank == 0 ? "este dot" : nil, color: g.color)
+            head.frame = NSRect(x: 16, y: y + 12, width: w - 32, height: 20)
+            head.autoresizingMask = [.width]
+            list.addSubview(head)
+            y += 38
+            let titles = g.servers.compactMap(\.title)
+            for srv in g.servers.sorted(by: { $0.port < $1.port }) {
+                let address = "localhost:\(srv.port)"
+                // Título repetido no mesmo projeto não ajuda a escolher: aí o endereço vira o nome.
+                let unique = srv.title.map { t in titles.filter { $0 == t }.count == 1 } ?? false
+                let title = unique ? srv.title! : address
+                let detail = (unique ? [address, srv.command] : [srv.title, srv.command].compactMap { $0 }).joined(separator: " · ")
+                let row = ServerRow(title: title, detail: detail, port: srv.port)
+                row.action = { [weak self] in self?.open(srv.url) }
+                row.frame = NSRect(x: 8, y: y, width: w - 16, height: 52)
+                row.autoresizingMask = [.width]
+                list.addSubview(row)
+                y += 56
+            }
         }
         list.frame = NSRect(x: 0, y: 0, width: w, height: max(y + 8, listScroll.contentSize.height))
 
@@ -458,38 +488,27 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
 final class ServerRow: HoverView {
     var action: (() -> Void)?
 
-    init(server s: LocalServer, projectName: String?, color: NSColor?, isCurrent: Bool) {
+    init(title t: String, detail d: String, port: Int) {
         super.init(frame: .zero)
-        highlight.cornerRadius = 10
-        let chip = NSView(frame: NSRect(x: 12, y: 15, width: 10, height: 10))
-        chip.wantsLayer = true
-        chip.layer?.cornerRadius = 3
-        chip.layer?.backgroundColor = (color ?? NSColor(white: 1, alpha: 0.3)).cgColor
-        addSubview(chip)
-        let title = NSTextField(labelWithString: s.title ?? "localhost:\(s.port)")
+        highlight.cornerRadius = Radius.row
+        let title = NSTextField(labelWithString: t)
         title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        title.textColor = NSColor(white: 1, alpha: 0.92)
+        title.textColor = Theme.textPrimary
         title.lineBreakMode = .byTruncatingTail
-        title.frame = NSRect(x: 32, y: 10, width: 10, height: 18)
-        title.autoresizingMask = [.width]
+        title.frame = NSRect(x: 12, y: 8, width: 10, height: 18)
         addSubview(title)
-        var parts = ["localhost:\(s.port)"]
-        if let p = projectName { parts.append(isCurrent ? "\(p) (este dot)" : p) }
-        parts.append(s.command)
-        if s.title == nil { parts.removeFirst() }
-        let detail = NSTextField(labelWithString: parts.joined(separator: " · "))
+        let detail = NSTextField(labelWithString: d)
         detail.font = NSFont.systemFont(ofSize: 11)
-        detail.textColor = NSColor(white: 1, alpha: 0.55)
+        detail.textColor = Theme.textSecondary
         detail.lineBreakMode = .byTruncatingTail
-        detail.frame = NSRect(x: 32, y: 30, width: 10, height: 16)
-        detail.autoresizingMask = [.width]
+        detail.frame = NSRect(x: 12, y: 28, width: 10, height: 16)
         addSubview(detail)
         let chevron = NSImageView(image: NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)!)
-        chevron.contentTintColor = NSColor(white: 1, alpha: 0.35)
+        chevron.contentTintColor = Theme.iconMuted
         chevron.autoresizingMask = [.minXMargin]
         addSubview(chevron)
-        toolTip = "Abrir localhost:\(s.port)"
-        setAccessibilityLabel("Abrir \(s.title ?? "localhost:\(s.port)")")
+        toolTip = "Abrir localhost:\(port)"
+        setAccessibilityLabel("Abrir \(t)")
         setAccessibilityRole(.button)
         self.chevron = chevron
         self.labels = [title, detail]
@@ -504,7 +523,7 @@ final class ServerRow: HoverView {
     override func layout() {
         super.layout()
         chevron?.frame = NSRect(x: bounds.width - 26, y: (bounds.height - 14) / 2, width: 14, height: 14)
-        for l in labels { l.frame.size.width = bounds.width - 32 - 34 }
+        for l in labels { l.frame.size.width = bounds.width - 12 - 34 }
     }
 
     override func refreshHighlight() {
@@ -515,4 +534,33 @@ final class ServerRow: HoverView {
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
+}
+
+/// Nome do projeto acima dos seus servidores.
+final class GroupLabel: NSView {
+    override var isFlipped: Bool { true }
+    init(name: String, detail: String?, color: NSColor?) {
+        super.init(frame: .zero)
+        let chip = NSView(frame: NSRect(x: 0, y: 5, width: 10, height: 10))
+        chip.wantsLayer = true
+        chip.layer?.cornerRadius = Radius.chip
+        chip.layer?.cornerCurve = .continuous
+        chip.layer?.backgroundColor = (color ?? Theme.iconMuted).cgColor
+        addSubview(chip)
+        let label = NSTextField(labelWithString: name)
+        label.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        label.textColor = Theme.textPrimary
+        label.sizeToFit()
+        label.frame.origin = NSPoint(x: 18, y: (20 - label.frame.height) / 2)
+        addSubview(label)
+        if let detail {
+            let d = NSTextField(labelWithString: detail)
+            d.font = NSFont.systemFont(ofSize: 11)
+            d.textColor = Theme.textSecondary
+            d.sizeToFit()
+            d.frame.origin = NSPoint(x: label.frame.maxX + 8, y: (20 - d.frame.height) / 2)
+            addSubview(d)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
 }

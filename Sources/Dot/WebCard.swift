@@ -74,7 +74,7 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
         titleLabel.textColor = NSColor(white: 1, alpha: 0.9)
         titleLabel.lineBreakMode = .byTruncatingTail
         addressLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-        addressLabel.textColor = NSColor(white: 1, alpha: 0.55)
+        addressLabel.textColor = Theme.textSecondary
         reloadButton.action = { [weak self] in self?.reload() }
         externalButton.action = { [weak self] in if let self { NSWorkspace.shared.open(self.web.url ?? self.page.url) } }
         closeButton.action = { [weak self] in if let self { self.canvas?.closePage(self.page) } }
@@ -89,7 +89,7 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
         stopped.wantsLayer = true
         stopped.layer?.backgroundColor = Theme.background.cgColor
         stoppedText.font = NSFont.systemFont(ofSize: 13)
-        stoppedText.textColor = NSColor(white: 1, alpha: 0.75)
+        stoppedText.textColor = Theme.textPrimary
         retryButton.action = { [weak self] in self?.reload() }
         stopped.addSubview(stoppedText); stopped.addSubview(retryButton)
         stopped.isHidden = true
