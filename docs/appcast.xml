@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Dot</title>
+    <link>https://jgsimi.github.io/dot/appcast.xml</link>
+    <item>
+      <title>Dot 0.2.0</title>
+      <pubDate>Mon, 14 Dec 2026 20:40:02 +0000</pubDate>
+      <sparkle:version>7</sparkle:version>
+      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[Abre no canvas, com botão para expandir a sessão (⌘E). Anéis de uso do plano do Claude Code e do Codex na lateral. Estado de cada sessão no cartão (trabalhando, pronta, precisa de você). A ligação entre sessões acende quando uma manda mensagem para a outra. Atualização automática: a partir desta versão o Dot se atualiza sozinho.]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.2.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="SxnDkOAv70gIcKT1pS/r6tdQ+SQKY6FADEnpF6JqQavqihRlTo5UC+kaW02dzw9LI0laMTezquVZJmeuLElxBQ==" length="6746017" />
+    </item>
+  </channel>
+</rss>
