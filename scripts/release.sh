@@ -38,6 +38,23 @@ echo "› Assinando com: $SIGN_ID"
 codesign --force --timestamp --options runtime --entitlements Resources/Dot.entitlements --sign "$SIGN_ID" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
+notarize() {  # arquivo; falha se a Apple não aceitar
+    local out
+    out=$(xcrun notarytool submit "$1" --keychain-profile "$PROFILE" --wait 2>&1) || { echo "$out"; exit 1; }
+    echo "$out" | tail -3
+    grep -q "status: Accepted" <<<"$out" || { echo "Notarização recusada: veja 'xcrun notarytool log <id> --keychain-profile $PROFILE'"; exit 1; }
+}
+
+# O app recebe o selo dele antes de entrar no DMG: assim abre na primeira vez mesmo sem internet.
+if [[ -z "${DOT_SKIP_NOTARIZE:-}" ]]; then
+    echo "› Notarizando o app (pode levar alguns minutos)"
+    ZIP="$(mktemp -d)/Dot.zip"
+    ditto -c -k --keepParent "$APP" "$ZIP"
+    notarize "$ZIP"
+    xcrun stapler staple "$APP"
+    rm -f "$ZIP"
+fi
+
 echo "› Montando o DMG"
 STAGE="$(mktemp -d)"
 cp -R "$APP" "$STAGE/"
@@ -50,8 +67,9 @@ if [[ -n "${DOT_SKIP_NOTARIZE:-}" ]]; then
     echo "OK (sem notarização): dist/Dot.dmg"; exit 0
 fi
 
-echo "› Notarizando (pode levar alguns minutos)"
-xcrun notarytool submit dist/Dot.dmg --keychain-profile "$PROFILE" --wait
+echo "› Notarizando o DMG"
+notarize dist/Dot.dmg
 xcrun stapler staple dist/Dot.dmg
 spctl --assess --type open --context context:primary-signature --verbose=2 dist/Dot.dmg
-echo "OK: dist/Dot.dmg ($VERSION), assinado e notarizado"
+spctl --assess --type exec --verbose=2 "$APP"
+echo "OK: dist/Dot.dmg ($VERSION), app e DMG notarizados e com selo"
