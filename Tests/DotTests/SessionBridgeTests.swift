@@ -87,6 +87,31 @@ final class SessionBridgeTests: XCTestCase {
     }
 
     @MainActor
+    func testClaudeNonbreakingSeparatorAndStyledHintAreNotDrafts() {
+        _ = NSApplication.shared
+        let view = DotTerminalView(frame: NSRect(x: 0, y: 0, width: 650, height: 360))
+        let row = view.terminalDimensions.rows - 3
+        let esc = "\u{1b}["
+        func render(_ input: String, column: Int = 3, footer: String = "⏵⏵ auto mode on") -> Bool {
+            view.feed(text: "\(esc)?2004h\(esc)2J\(esc)\(row);1H──── dot-1 ─\r\n❯\u{a0}\(input)\(esc)0m\r\n────\r\n\(footer)\(esc)\(row+1);\(column)H")
+            return view.isIdlePrompt(for: .claude)
+        }
+        let hint = "\(esc)7mT\(esc)27m\(esc)38;2;136;136;136mry \"fix lint errors\""
+        XCTAssertTrue(render("\(esc)7m "))
+        XCTAssertTrue(render(hint))
+        XCTAssertTrue(render("\(esc)38;2;136;136;136mTry \"fix lint errors\""))
+        XCTAssertTrue(render("\(esc)2mTry \"fix lint errors\""))
+        XCTAssertFalse(render(hint, column: 4))
+        XCTAssertFalse(render(hint, footer: "enter to confirm"))
+        XCTAssertFalse(render(hint, footer: "esc to interrupt"))
+        XCTAssertFalse(render("Try \"fix lint errors\""))
+        XCTAssertFalse(render("\(esc)7mT\(esc)27mry \"fix lint errors\""))
+        XCTAssertFalse(render(hint + "\(esc)0m rascunho"))
+        XCTAssertFalse(render("rascunho"))
+        XCTAssertFalse(render("\u{a0}"))
+    }
+
+    @MainActor
     func testStdioHelperDeliversToLinkedSession() async throws {
         _ = NSApplication.shared
         let directory = URL(fileURLWithPath: "/tmp")

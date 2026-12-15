@@ -17,6 +17,9 @@ if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--dot-send" {
     exit(reply.isError ? 1 : 0)
 }
 
+// Em tela cheia o relógio da NSView pode espaçar os quadros do terminal.
+// O SwiftTerm consulta esta opção ao ligar cada terminal à janela.
+setenv("SWIFTTERM_FORCE_CVDISPLAYLINK", "1", 0)
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

@@ -56,6 +56,7 @@ enum Shell {
             env.removeValue(forKey: key)
         }
         env.removeValue(forKey: "CODEX_THREAD_ID")
+        env.removeValue(forKey: "SWIFTTERM_FORCE_CVDISPLAYLINK")
         env.removeValue(forKey: "CODEX_INTERNAL_ORIGINATOR_OVERRIDE")
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"

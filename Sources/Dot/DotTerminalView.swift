@@ -111,16 +111,38 @@ extension DotTerminalView {
             // Em terminais com cor de fundo o Codex usa espaço, sem as duas linhas.
             let plain = rows[i - 1].text.trimmingCharacters(in: .whitespaces).isEmpty
                 && rows[i + 1].text.trimmingCharacters(in: .whitespaces).isEmpty
-            guard screen.cursorRow == rows[i].absoluteRow, screen.cursorColumn == 2,
-                  ruled || (plain && rows[i].cells.first?.attribute.style.contains(.bold) == true) else { return false }
+            guard ruled || (plain && rows[i].cells.first?.attribute.style.contains(.bold) == true) else { return false }
         } else if !ruled { return false }
-        // Ambos usam sugestões esmaecidas. Mesmo com o cursor no início, o texto digitado fica protegido.
-        let content = rows[i].cells.dropFirst()
-        guard content.allSatisfy({ $0.isBlank || $0.text == " " || $0.attribute.style.contains(.dim) }) else { return false }
+        guard screen.cursorRow == rows[i].absoluteRow, screen.cursorColumn == 2,
+              Self.emptyInput(rows[i], tool: tool) else { return false }
         let footer = rows.suffix(from: max(0, i - 3)).map(\.text).joined(separator: " ").lowercased()
         let dialogs = ["do you want to", "enter to confirm", "esc to cancel", "trust this folder", "esc to interrupt",
                        "esc to stop", "tab to queue", "approval required", "enter to select"]
         return !dialogs.contains { footer.contains($0) }
+    }
+
+    private static func emptyInput(_ row: TerminalContentRowSnapshot, tool: SessionTool) -> Bool {
+        // O separador de "❯ " é U+00A0 no Claude Code. Só vale nessa posição.
+        guard row.cells.count > 2, row.cells[1].text == " " ||
+                (tool == .claude && row.cells[1].text == "\u{a0}") else { return false }
+        let input = row.cells.dropFirst(2)
+        let visible = input.filter { !$0.isBlank && $0.text != " " }
+        if visible.allSatisfy({ $0.attribute.style.contains(.dim) }) { return true }
+        // No tema escuro o Claude também usa cinza explícito, com o primeiro
+        // caractere da sugestão sob o cursor invertido. Não liberar texto comum
+        // nem um rascunho cujo cursor tenha voltado ao início.
+        guard tool == .claude, let first = input.first, input.count >= 5,
+              input.prefix(3).map(\.text).joined() == "Try",
+              input.dropFirst(3).first?.text.first?.isWhitespace == true else { return false }
+        let covered = first.attribute.style.contains(.inverse) ? 1 : 0
+        return visible.dropFirst(covered).allSatisfy { cell in
+            if cell.attribute.style.contains(.dim) { return true }
+            switch cell.attribute.fg {
+            case let .trueColor(r, g, b): return r == g && g == b && r < 200
+            case let .ansi256(code): return code == 8 || (232...251).contains(code)
+            default: return false
+            }
+        }
     }
 
     /// Um prompt, sem códigos de controle do remetente. Se o usuário interagir durante a colagem,
