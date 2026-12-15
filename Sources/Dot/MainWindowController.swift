@@ -874,13 +874,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     /// Entrega um aviso por vez em cada sessão, só com o prompt vazio e livre.
     private func deliverNotices() {
+        let now = ProcessInfo.processInfo.systemUptime
         for d in dots {
-            for s in d.sessions where !s.pendingNotices.isEmpty && !s.exited {
-                let now = ProcessInfo.processInfo.systemUptime
-                guard now >= s.nextDelivery, s.activity != .working, s.activity != .attention,
-                      s.terminal.isIdlePrompt(for: s.tool) else { continue }
-                s.nextDelivery = now + 1
-                s.terminal.submitPrompt(s.pendingNotices.removeFirst().text)
+            for s in d.sessions {
+                guard let notice = s.takeNextNotice(now: now) else { continue }
+                s.terminal.submitPrompt(notice.text)
             }
         }
         workflow?.canvas.updateWires()
