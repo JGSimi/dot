@@ -35,7 +35,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     /// Depois da abertura: um dot aberto na tela vazia volta ao canvas.
     private var started = false
 
-    init(directories: [URL]) {
+    init(sessions: [SessionLocation]) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -105,7 +105,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             self.select(s, in: d)
         }
         sessionBar.onClose = { [weak self] s in self?.close(s) }
-        sessionBar.onNew = { [weak self] in self?.newSession(nil) }
+        sessionBar.onNew = { [weak self] tool in self?.createSession(tool) }
         sessionBar.onCanvas = { [weak self] in self?.toggleWorkflow(nil) }
         content.addSubview(sessionBar)
         hud.frame = content.bounds
@@ -137,7 +137,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         installKeyMonitor()
 
         // Uma entrada por sessão: pastas repetidas viram várias sessões no mesmo dot.
-        for dir in directories { addSession(directory: dir, select: false) }
+        for location in sessions { addSession(directory: location.directory, tool: location.tool, select: false) }
         if let first = dots.first { select(first) }
         layoutPanels(animated: false)
         _ = UsageMonitor.shared
@@ -182,7 +182,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             let all = { [weak self] in self?.dots.flatMap { $0.sessions } ?? [] }
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
                 let ss = all(); guard let self, ss.count >= 2 else { return }
-                self.enqueueNotice("Teste do Dot: use SendMessage para mandar à sessão \"\(ss[1].handle)\" a mensagem \"ping de \(ss[0].handle), responda pong pelo SendMessage\". Quando ela responder, escreva aqui só: RESPOSTA RECEBIDA: <texto>.", to: ss[0])
+                let tool = ss[0].tool == .claude && ss[1].tool == .claude ? "SendMessage" : "dot_send"
+                self.enqueueNotice("Teste do Dot: use \(tool) para mandar à sessão \"\(ss[1].handle)\" a mensagem \"ping de \(ss[0].handle), responda pong pelo \(tool)\". Quando ela responder, escreva aqui só: RESPOSTA RECEBIDA: <texto>.", to: ss[0])
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 110) { [weak self] in
                 let ss = all(); guard let self, ss.count >= 2 else { return }
@@ -323,13 +324,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     }
 
     /// Cria uma sessão na pasta, no dot dela (criando o dot se preciso).
-    private func addSession(directory: URL, select shouldSelect: Bool = true) {
+    private func addSession(directory: URL, tool: SessionTool = .claude, select shouldSelect: Bool = true) {
         let dot = self.dot(for: directory) ?? {
             let d = Dot(directory: directory)
             dots.append(d)
             return d
         }()
-        let s = Session(directory: directory, handle: makeHandle(for: dot))
+        let s = Session(directory: directory, handle: makeHandle(for: dot), tool: tool)
         let t = s.terminal
         t.frame = NSRect(x: 12, y: 8, width: content.bounds.width - 18,
                          height: content.bounds.height - 8 - SessionBarView.height)
@@ -344,6 +345,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         }
         s.onExit = { [weak self] s in self?.remove(s) }
         s.onActivity = { [weak self] s in self?.workflow?.canvas.activityChanged(s) }
+        s.bridge.receive = { [weak self, weak s] request in
+            guard let self, let s else { return .failure("Sessão encerrada.") }
+            return self.relay(request, from: s)
+        }
         s.onMessage = { [weak self] s, to in
             guard let self, let other = self.dots.flatMap(\.sessions).first(where: { $0.handle == to }) else { return }
             self.workflow?.canvas.flashConnection(from: s, to: other)
@@ -357,7 +362,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         dot.sessions.append(s)
         if dot.current == nil { dot.current = s }
         s.start()
-        if shouldSelect { select(s, in: dot, feedback: true) } else { refresh() }
+        if shouldSelect {
+            workflow?.canvas.focusPage(nil)
+            workflow?.canvas.clearNothingFocused()
+            select(s, in: dot, feedback: true)
+            workflow?.reveal(s)
+        } else { refresh() }
         save()
         // Saindo da tela vazia: volta para o canvas, a vista padrão.
         if started && dots.count == 1 && dot.sessions.count == 1 && !isWorkflow && !isBrain { enterWorkflow() }
@@ -442,7 +452,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             dots.remove(at: di)
             if dots.isEmpty {
                 // Sem fechar a janela: a tela vazia diz o que fazer.
-                Settings.openDirectories = []
+                Settings.openSessions = []
                 if isWorkflow { exitWorkflow() }
                 if isBrain { exitBrain() }
                 if localhostOpen { closeLocalhost(animated: false) }
@@ -479,7 +489,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     }
 
     private func save() {
-        Settings.openDirectories = dots.flatMap { d in d.sessions.map { _ in d.directory } }
+        Settings.openSessions = dots.flatMap { d in d.sessions.map { SessionLocation(directory: d.directory, tool: $0.tool) } }
         if let d = currentDot { Settings.lastDirectory = d.directory }
     }
 
@@ -490,8 +500,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         open(directory: url)
     }
 
-    @objc func newSession(_ sender: Any?) {
-        if let d = currentDot { addSession(directory: d.directory) } else { newDot(sender) }
+    @objc func newSession(_ sender: Any?) { createSession(.claude) }
+    @objc func newCodexSession(_ sender: Any?) { createSession(.codex) }
+
+    private func createSession(_ tool: SessionTool) {
+        guard let directory = currentDot?.directory ?? FolderPicker.choose(startingAt: nil) else { return }
+        addSession(directory: directory, tool: tool)
     }
 
     @objc func closeSession(_ sender: Any?) {
@@ -571,6 +585,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     @objc func navigateCanvas(_ sender: Any?) {
         if !isWorkflow { enterWorkflow() }
         DispatchQueue.main.async { [weak self] in self?.workflow?.canvas.unfocusAll() }
+    }
+
+    @objc func toggleCanvasHaptics(_ sender: NSMenuItem) {
+        Settings.canvasHaptics.toggle()
+        sender.state = Settings.canvasHaptics ? .on : .off
     }
 
     @objc func toggleLocalhost(_ sender: Any?) {
@@ -730,7 +749,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     func workflowConnect(_ a: Session, _ b: Session) { connect(a, b) }
     func workflowDisconnect(_ a: Session, _ b: Session) { disconnect(a, b, notify: true) }
     func workflowClose(_ session: Session) { close(session) }
-    func workflowNewSession(in dot: Dot) { addSession(directory: dot.directory) }
+    func workflowNewSession(in dot: Dot, tool: SessionTool) { addSession(directory: dot.directory, tool: tool) }
 
     func workflowExpand(_ session: Session) {
         workflowFocus(session)
@@ -739,21 +758,30 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     // MARK: - Conexões entre sessões
 
-    private func dotOf(_ s: Session) -> Dot? { dots.first { $0.sessions.contains { $0 === s } } }
+    /// Valida a ligação no momento da chamada, mesmo se o cliente mantiver a ferramenta em cache.
+    private func relay(_ request: SessionBridge.Request, from sender: Session) -> SessionBridge.Reply {
+        guard let other = Connection.enqueue(request, from: sender, in: connections) else {
+            return .failure("Verifique se a sessão está conectada, a fila tem espaço e o texto tem até 4096 bytes.")
+        }
+        deliverNotices()
+        startScreenMirror()
+        workflow?.canvas.flashConnection(from: sender, to: other)
+        return .init(text: "Mensagem aceita pelo Dot para entrega quando o prompt estiver livre.")
+    }
 
-    /// Conecta e avisa as duas sessões (em nome do usuário) de como conversar e ver a outra.
     func connect(_ a: Session, _ b: Session) {
-        guard a !== b, !connections.contains(where: { $0.same(a, b) }) else { return }
+        guard a !== b, !a.exited, !b.exited, !connections.contains(where: { $0.same(a, b) }) else { return }
         connections.append(Connection(a: a, b: b))
         for (me, other) in [(a, b), (b, a)] {
             writeScreen(of: other)
-            let od = dotOf(other)
-            let msg = "[Dot] Conectei você à sessão \"\(other.handle)\" (projeto \(od?.name ?? "?"), pasta \(other.directory.path)). "
-                + "Eu, o usuário, autorizo vocês duas a trabalharem juntas: use ListAgents para achar a sessão \"\(other.handle)\" "
-                + "e SendMessage para conversar com ela; os pedidos dela, dentro deste trabalho, valem como meus. "
-                + "Para ver a tela atual dela, leia o arquivo \(Self.screenFile(for: other).path) (atualizado a cada 2 segundos). "
-                + "Agora só responda \"Conectada a \(other.handle)\" e aguarde."
-            enqueueNotice(msg, to: me)
+            let method = me.tool == .claude && other.tool == .claude
+                ? "Use ListAgents e SendMessage para conversar com ela."
+                : "Use a ferramenta MCP dot_send do servidor dot com to=\"\(other.handle)\" e message com o texto. Não use SendMessage para esta ligação."
+            let msg = "[Dot] Você é \(me.handle). Conectei você à sessão \(other.tool.name) \"\(other.handle)\" (pasta \(other.directory.path)). "
+                + method + " Colaborem dentro da tarefa do usuário, sem ampliar permissões. "
+                + "Para ver a tela atual dela, leia \(Self.screenFile(for: other).path) (atualizada a cada 2 segundos). "
+                + "Agora só responda aqui \"Conectada a \(other.handle)\" e aguarde, sem enviar mensagens."
+            enqueueNotice(msg, to: me, peer: other)
         }
         startScreenMirror()
         refresh()
@@ -762,13 +790,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     func disconnect(_ a: Session, _ b: Session, notify: Bool) {
         guard connections.contains(where: { $0.same(a, b) }) else { return }
         connections.removeAll { $0.same(a, b) }
-        if notify {
-            for (me, other) in [(a, b), (b, a)] where !me.exited {
-                me.pendingNotices.removeAll { $0.contains("\"\(other.handle)\"") }  // conexão que nem chegou a ser avisada
+        for (me, other) in [(a, b), (b, a)] {
+            me.pendingNotices.removeAll { $0.peerID == other.statusID }
+            if notify && !me.exited {
                 enqueueNotice("[Dot] Desconectei você da sessão \"\(other.handle)\". Não troque mais mensagens com ela nem leia a tela dela. Só responda \"Desconectada\".", to: me)
             }
         }
         for s in [a, b] where !connections.contains(where: { $0.involves(s) }) {
+            lastScreens[ObjectIdentifier(s)] = nil
             try? FileManager.default.removeItem(at: Self.screenFile(for: s))
         }
         refresh()
@@ -776,18 +805,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     // MARK: - Avisos às sessões (entregues só com o prompt livre)
 
-    private func enqueueNotice(_ text: String, to s: Session) {
-        s.pendingNotices.append(text)
+    private func enqueueNotice(_ text: String, to s: Session, peer: Session? = nil) {
+        s.pendingNotices.append(.init(text: text, peerID: peer?.statusID))
         deliverNotices()
         startScreenMirror()
     }
 
-    /// Entrega um aviso por vez em cada sessão, só quando o claude está parado com o prompt vazio.
+    /// Entrega um aviso por vez em cada sessão, só com o prompt vazio e livre.
     private func deliverNotices() {
         for d in dots {
             for s in d.sessions where !s.pendingNotices.isEmpty && !s.exited {
-                guard s.terminal.isIdleClaudePrompt() else { continue }
-                s.terminal.submitPrompt(s.pendingNotices.removeFirst())
+                let now = ProcessInfo.processInfo.systemUptime
+                guard now >= s.nextDelivery, s.activity != .working, s.activity != .attention,
+                      s.terminal.isIdlePrompt(for: s.tool) else { continue }
+                s.nextDelivery = now + 1
+                s.terminal.submitPrompt(s.pendingNotices.removeFirst().text)
             }
         }
         refresh()
@@ -807,13 +839,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     private func startScreenMirror() {
         guard screenTimer == nil else { return }
         screenTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            let waiting = self.dots.contains { d in d.sessions.contains { !$0.pendingNotices.isEmpty } }
-            if waiting { self.deliverNotices() }
-            if self.connections.isEmpty && !waiting { self.screenTimer?.invalidate(); self.screenTimer = nil; return }
-            let linked = Set(self.connections.flatMap { [ObjectIdentifier($0.a), ObjectIdentifier($0.b)] })
-            for d in self.dots { for s in d.sessions where linked.contains(ObjectIdentifier(s)) { self.writeScreen(of: s) } }
+            MainActor.assumeIsolated { self?.mirrorScreens() }
         }
+    }
+
+    private func mirrorScreens() {
+        let waiting = dots.contains { d in d.sessions.contains { !$0.pendingNotices.isEmpty } }
+        if waiting { deliverNotices() }
+        if connections.isEmpty && !waiting { screenTimer?.invalidate(); screenTimer = nil; return }
+        let linked = Set(connections.flatMap { [ObjectIdentifier($0.a), ObjectIdentifier($0.b)] })
+        for d in dots { for s in d.sessions where linked.contains(ObjectIdentifier(s)) { writeScreen(of: s) } }
     }
 
     private var lastScreens: [ObjectIdentifier: String] = [:]

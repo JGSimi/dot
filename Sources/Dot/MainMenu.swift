@@ -17,7 +17,11 @@ enum MainMenu {
         add(appMenu, title: "Dot", to: main)
 
         let file = NSMenu(title: "Arquivo")
-        file.addItem(withTitle: "Nova sessão", action: #selector(MainWindowController.newSession(_:)), keyEquivalent: "t")
+        let claude = file.addItem(withTitle: "Nova sessão com Claude", action: #selector(MainWindowController.newSession(_:)), keyEquivalent: "t")
+        let codex = file.addItem(withTitle: "Nova sessão com Codex", action: #selector(MainWindowController.newCodexSession(_:)), keyEquivalent: "t")
+        codex.keyEquivalentModifierMask = [.command, .shift]
+        SessionTool.claude.style(claude)
+        SessionTool.codex.style(codex)
         file.addItem(withTitle: "Novo dot…", action: #selector(MainWindowController.newDot(_:)), keyEquivalent: "n")
         let openAlt = file.addItem(withTitle: "Novo dot…", action: #selector(MainWindowController.newDot(_:)), keyEquivalent: "o")
         openAlt.allowsKeyEquivalentWhenHidden = true
@@ -43,6 +47,8 @@ enum MainMenu {
         view.addItem(withTitle: "Alternar canvas e sessão expandida", action: #selector(MainWindowController.toggleWorkflow(_:)), keyEquivalent: "e")
         view.addItem(withTitle: "Navegar pelo canvas com o teclado", action: #selector(MainWindowController.navigateCanvas(_:)), keyEquivalent: "e")
             .keyEquivalentModifierMask = [.command, .option]
+        let haptics = view.addItem(withTitle: "Resposta tátil no canvas", action: #selector(MainWindowController.toggleCanvasHaptics(_:)), keyEquivalent: "")
+        haptics.state = Settings.canvasHaptics ? .on : .off
         view.addItem(withTitle: "Mostrar ou ocultar arquivos", action: #selector(MainWindowController.toggleExplorer(_:)), keyEquivalent: "b")
         view.addItem(withTitle: "Fechar visualização", action: #selector(MainWindowController.closePreview(_:)), keyEquivalent: "w")
             .keyEquivalentModifierMask = [.command, .option]

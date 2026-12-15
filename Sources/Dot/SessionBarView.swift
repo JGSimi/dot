@@ -7,12 +7,16 @@ final class SessionBarView: NSView {
 
     var onSelect: ((Session) -> Void)?
     var onClose: ((Session) -> Void)?
-    var onNew: (() -> Void)?
+    var onNew: ((SessionTool) -> Void)?
     var onCanvas: (() -> Void)?
 
     private let dotLabel = NSTextField(labelWithString: "")
+    private let tabScroll = NSScrollView()
+    private let tabs = FlippedView()
+    private weak var activeSession: Session?
+    private var revealActive = false
     private var pills: [SessionPill] = []
-    private let addButton = HeaderButton(symbol: "plus", label: "Nova sessão (⌘T)")
+    private let addButton = HeaderButton(symbol: "plus", label: "Nova sessão com Claude (⌘T) ou Codex (⇧⌘T)")
     /// Canto direito: volta ao canvas (a sessão expandida encolhe de volta ao cartão).
     private let canvasButton = HeaderButton(symbol: "arrow.down.right.and.arrow.up.left", label: "Voltar ao canvas (⌘E)")
 
@@ -25,7 +29,13 @@ final class SessionBarView: NSView {
         dotLabel.textColor = NSColor(white: 1, alpha: 0.9)
         dotLabel.lineBreakMode = .byTruncatingTail
         addSubview(dotLabel)
-        addButton.action = { [weak self] in self?.onNew?() }
+        tabScroll.drawsBackground = false
+        tabScroll.documentView = tabs
+        addSubview(tabScroll)
+        addButton.action = { [weak self] in
+            guard let self, let onNew = self.onNew else { return }
+            SessionTool.choose(at: self.addButton, action: onNew)
+        }
         addSubview(addButton)
         canvasButton.action = { [weak self] in self?.onCanvas?() }
         addSubview(canvasButton)
@@ -35,13 +45,17 @@ final class SessionBarView: NSView {
 
     func reload(dot: Dot?) {
         dotLabel.stringValue = dot?.name ?? ""
+        if activeSession !== dot?.current {
+            activeSession = dot?.current
+            revealActive = true
+        }
         let sessions = dot?.sessions ?? []
         while pills.count > sessions.count { pills.removeLast().removeFromSuperview() }
         while pills.count < sessions.count {
             let p = SessionPill()
             p.onSelect = { [weak self] s in self?.onSelect?(s) }
             p.onClose = { [weak self] s in self?.onClose?(s) }
-            addSubview(p)
+            tabs.addSubview(p)
             pills.append(p)
         }
         for (i, (p, s)) in zip(pills, sessions).enumerated() {
@@ -54,20 +68,26 @@ final class SessionBarView: NSView {
         super.layout()
         let h: CGFloat = 28, y = (bounds.height - h) / 2 + 2
         dotLabel.sizeToFit()
-        let labelW = min(dotLabel.frame.width, 180)
+        let labelW = min(dotLabel.frame.width, 180, max(0, bounds.width - 218))
         dotLabel.frame = NSRect(x: 14, y: y + (h - dotLabel.frame.height) / 2, width: labelW, height: dotLabel.frame.height)
-        var x = dotLabel.frame.maxX + 12
+        let start = dotLabel.frame.maxX + 12
         canvasButton.frame = NSRect(x: bounds.width - h - 10, y: y, width: h, height: h)
-        let available = canvasButton.frame.minX - x - 44
-        let natural = pills.map { $0.naturalWidth }
-        let total = natural.reduce(0, +) + CGFloat(max(0, pills.count - 1)) * 4
-        let scale = total > available ? max(0.3, available / total) : 1
-        for (p, w) in zip(pills, natural) {
-            let pw = max(64, floor(w * scale))
-            p.frame = NSRect(x: x, y: y, width: pw, height: h)
-            x += pw + 4
+        let available = max(0, canvasButton.frame.minX - start - 44)
+        let count = CGFloat(max(pills.count, 1))
+        let limit = max(96, floor((available + 4) / count) - 4)
+        var x: CGFloat = 0
+        for p in pills {
+            let width = min(p.naturalWidth, limit)
+            p.frame = NSRect(x: x, y: 0, width: width, height: h)
+            x += width + 4
         }
-        addButton.frame = NSRect(x: x + 2, y: y, width: h, height: h)
+        tabs.frame.size = NSSize(width: x, height: h)
+        tabScroll.frame = NSRect(x: start, y: y, width: min(x, available), height: h)
+        if revealActive, let pill = pills.first(where: { $0.session === activeSession }) {
+            tabs.scrollToVisible(pill.frame)
+            revealActive = false
+        }
+        addButton.frame = NSRect(x: tabScroll.frame.maxX + 2, y: y, width: h, height: h)
     }
 }
 
@@ -78,6 +98,7 @@ final class SessionPill: HoverView {
     var onClose: ((Session) -> Void)?
     private var active = false
 
+    private let tool = SessionTool.claude.label(size: 11.5)
     private let number = NSTextField(labelWithString: "")
     private let title = NSTextField(labelWithString: "")
     private let close = HeaderButton(symbol: "xmark", label: "Fechar sessão (⌘W)")
@@ -89,6 +110,7 @@ final class SessionPill: HoverView {
         number.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         title.font = NSFont.systemFont(ofSize: 12)
         title.lineBreakMode = .byTruncatingTail
+        addSubview(tool)
         addSubview(number)
         addSubview(title)
         close.action = { [weak self] in if let s = self?.session { self?.onClose?(s) } }
@@ -102,15 +124,19 @@ final class SessionPill: HoverView {
 
     var naturalWidth: CGFloat {
         number.sizeToFit(); title.sizeToFit()
-        return 10 + number.frame.width + 6 + min(title.frame.width, 170) + 6 + 20 + 4
+        return 10 + number.frame.width + 6 + tool.frame.width + 6 + min(title.frame.width, 140) + 6 + 20 + 4
     }
 
     func update(session: Session, number n: Int, active: Bool) {
         self.session = session
         self.active = active
         number.stringValue = n <= 9 ? "⌘\(n)" : "\(n)"
-        title.stringValue = session.displayTitle(fallbackNumber: n)
-        toolTip = session.title.isEmpty ? nil : session.title
+        tool.stringValue = session.tool.name
+        tool.textColor = session.tool.color
+        tool.sizeToFit()
+        title.stringValue = session.taskTitle ?? session.handle
+        toolTip = [session.tool.name, session.handle, session.taskTitle].compactMap { $0 }.joined(separator: " · ")
+        setAccessibilityLabel(toolTip)
         attention.isHidden = !session.needsAttention || active
         refreshHighlight()
         needsLayout = true
@@ -130,7 +156,9 @@ final class SessionPill: HoverView {
         number.frame = NSRect(x: 10, y: (h - number.frame.height) / 2, width: number.frame.width, height: number.frame.height)
         close.frame = NSRect(x: bounds.width - 24, y: (h - 20) / 2, width: 20, height: 20)
         title.sizeToFit()
-        let tx = number.frame.maxX + 6
+        number.isHidden = bounds.width < 111
+        tool.frame.origin = NSPoint(x: number.isHidden ? 7 : number.frame.maxX + 6, y: (h - tool.frame.height) / 2)
+        let tx = tool.frame.maxX + 6
         title.frame = NSRect(x: tx, y: (h - title.frame.height) / 2, width: max(0, close.frame.minX - 4 - tx), height: title.frame.height)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         attention.frame = NSRect(x: bounds.width - 17, y: (h - 6) / 2, width: 6, height: 6)
@@ -204,7 +232,10 @@ final class SwitchHUD: NSView {
         title.stringValue = dot.name
         // Sem repetir: o nome da tarefa só entra quando o claude já deu um.
         let position = dot.sessions.count > 1 ? "\(n) de \(dot.sessions.count) sessões" : ""
-        subtitle.stringValue = [position, session.taskTitle ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let text = [session.tool.name, position, session.taskTitle ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = NSMutableAttributedString(string: text, attributes: [.foregroundColor: Theme.textSecondary])
+        detail.addAttribute(.foregroundColor, value: session.tool.color, range: NSRange(location: 0, length: session.tool.name.count))
+        subtitle.attributedStringValue = detail
         layoutBox()
         hideWork?.cancel()
         isHidden = false

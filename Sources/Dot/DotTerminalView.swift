@@ -9,9 +9,12 @@ final class DotTerminalView: LocalProcessTerminalView {
     var onClick: (() -> Void)?
     /// Tecla apertada com este terminal em foco (vem do monitor de teclado: o SwiftTerm manda as teclas direto ao processo).
     var onKeyDown: ((NSEvent) -> Void)?
+    private var inputRevision = 0
+    func noteInput() { inputRevision &+= 1 }
     private let dropHighlight = CALayer()
 
     override func mouseDown(with event: NSEvent) {
+        noteInput()
         onClick?()
         super.mouseDown(with: event)
     }
@@ -54,6 +57,7 @@ final class DotTerminalView: LocalProcessTerminalView {
         showDrop(false)
         let urls = fileURLs(sender)
         guard !urls.isEmpty else { return false }
+        noteInput()
         send(txt: urls.map { Mention.text(for: $0, base: baseDirectory) }.joined())
         window?.makeFirstResponder(self)
         return true
@@ -93,25 +97,37 @@ extension DotTerminalView {
         return lines.suffix(maxLines).joined(separator: "\n")
     }
 
-    /// O claude está parado com o prompt vazio? Só então é seguro escrever e apertar Enter:
-    /// num diálogo de permissão, com rascunho do usuário ou no shell, o Enter faria outra coisa.
-    func isIdleClaudePrompt() -> Bool {
-        guard let text = screenText(maxLines: 40) else { return false }
-        let lines = text.components(separatedBy: "\n")
-        guard let i = lines.lastIndex(where: { $0.hasPrefix("❯") }) else { return false }
-        // Caixa do prompt do Claude Code: bordas "───" logo acima e logo abaixo.
-        guard i > 0, i + 1 < lines.count, lines[i - 1].contains("───"), lines[i + 1].contains("───") else { return false }
-        let typed = lines[i].dropFirst().trimmingCharacters(in: .whitespaces)
-        // Vazio, ou só a sugestão cinza que o Claude Code mostra ("Try ...").
-        guard typed.isEmpty || typed.hasPrefix("Try \"") else { return false }
-        let lower = text.lowercased()
-        let dialogs = ["do you want to", "enter to confirm", "esc to cancel", "trust this folder", "esc to interrupt"]
-        return !dialogs.contains { lower.contains($0) }
+    /// Só entrega na caixa de entrada ativa, nunca num shell, diálogo ou rascunho.
+    func isIdlePrompt(for tool: SessionTool) -> Bool {
+        guard !selectionActive, let screen = terminalContentSnapshot(region: .viewport),
+              screen.inputState.bracketedPasteMode, screen.liveTopRow == screen.capturedRange.lowerBound else { return false }
+        let rows = screen.rows
+        let symbol = tool == .codex ? "›" : "❯"
+        guard let i = rows.lastIndex(where: { $0.text.hasPrefix(symbol) }),
+              i > 0, i + 1 < rows.count, i >= rows.count - 8,
+              rows[i - 1].text.contains("───"), rows[i + 1].text.contains("───") else { return false }
+        if tool == .codex {
+            guard screen.cursorRow == rows[i].absoluteRow, screen.cursorColumn == 2 else { return false }
+        }
+        // Ambos usam sugestões esmaecidas. Mesmo com o cursor no início, o texto digitado fica protegido.
+        let content = rows[i].cells.dropFirst()
+        guard content.allSatisfy({ $0.isBlank || $0.text == " " || $0.attribute.style.contains(.dim) }) else { return false }
+        let footer = rows.suffix(from: max(0, i - 3)).map(\.text).joined(separator: " ").lowercased()
+        let dialogs = ["do you want to", "enter to confirm", "esc to cancel", "trust this folder", "esc to interrupt",
+                       "esc to stop", "tab to queue", "approval required", "enter to select"]
+        return !dialogs.contains { footer.contains($0) }
     }
 
-    /// Escreve no prompt como colagem (sem disparar autocompletar) e envia. Use só com `isIdleClaudePrompt()`.
+    /// Um prompt, sem códigos de controle do remetente. Se o usuário interagir durante a colagem,
+    /// deixa a decisão de enviar para ele.
     func submitPrompt(_ text: String) {
-        send(txt: "\u{1b}[200~" + text + "\u{1b}[201~")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.send(txt: "\r") }
+        let input = inputRevision
+        let clean = text.components(separatedBy: .controlCharacters).joined(separator: " ")
+        send(txt: "\u{1b}[200~" + clean + "\u{1b}[201~")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.inputRevision == input,
+                  self.terminalInputStateSnapshot()?.bracketedPasteMode == true else { return }
+            self.send(txt: "\r")
+        }
     }
 }

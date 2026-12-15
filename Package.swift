@@ -14,5 +14,6 @@ let package = Package(
             dependencies: ["SwiftTerm", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/Dot"
         ),
+        .testTarget(name: "DotTests", dependencies: ["Dot"]),
     ]
 )

@@ -14,28 +14,33 @@ enum Settings {
         set { UserDefaults.standard.set(newValue?.path, forKey: "lastDirectory") }
     }
 
-    /// Pastas das sessões abertas, para reabrir no próximo lançamento.
-    static var openDirectories: [URL] {
+    /// Preserva a ordem e a ferramenta mesmo quando várias sessões usam a mesma pasta.
+    static var openSessions: [SessionLocation] {
         get {
-            (UserDefaults.standard.stringArray(forKey: "openDirectories") ?? []).compactMap { path in
+            let defaults = UserDefaults.standard
+            let paths = defaults.stringArray(forKey: "openDirectories") ?? []
+            let tools = defaults.stringArray(forKey: "openSessionTools") ?? []
+            return paths.enumerated().compactMap { i, path in
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return nil }
-                return URL(fileURLWithPath: path, isDirectory: true)
+                let tool = tools.indices.contains(i) ? SessionTool(rawValue: tools[i]) : nil
+                return SessionLocation(directory: URL(fileURLWithPath: path, isDirectory: true), tool: tool ?? .claude)
             }
         }
-        set { UserDefaults.standard.set(newValue.map(\.path), forKey: "openDirectories") }
+        set {
+            UserDefaults.standard.set(newValue.map { $0.directory.path }, forKey: "openDirectories")
+            UserDefaults.standard.set(newValue.map { $0.tool.rawValue }, forKey: "openSessionTools")
+        }
     }
 
-    /// Sessões da primeira janela: argumento `--dir <pasta>` (ex.: `open Dot.app --args --dir ~/x`),
-    /// senão as sessões da última vez, senão ~/Developer.
-    static func initialDirectories() -> [URL] {
+    static func initialSessions() -> [SessionLocation] {
         let args = CommandLine.arguments
-        // Pode repetir: `--dir a --dir a --dir b` abre duas sessões em a e uma em b.
-        let dirs = args.indices.filter { args[$0] == "--dir" && $0 + 1 < args.count }
-            .map { URL(fileURLWithPath: (args[$0 + 1] as NSString).expandingTildeInPath, isDirectory: true) }
+        let dirs = args.indices.filter { ["--dir", "--codex-dir"].contains(args[$0]) && $0 + 1 < args.count }
+            .map { SessionLocation(directory: URL(fileURLWithPath: (args[$0 + 1] as NSString).expandingTildeInPath, isDirectory: true),
+                                   tool: args[$0] == "--codex-dir" ? .codex : .claude) }
         if !dirs.isEmpty { return dirs }
-        let restored = openDirectories
-        return restored.isEmpty ? [lastDirectory ?? defaultDirectory] : restored
+        let restored = openSessions
+        return restored.isEmpty ? [SessionLocation(directory: lastDirectory ?? defaultDirectory)] : restored
     }
 
     static var localhostWidth: CGFloat {
@@ -54,6 +59,11 @@ enum Settings {
             return v > 0 ? v : 460
         }
         set { UserDefaults.standard.set(Double(newValue), forKey: "previewWidth") }
+    }
+
+    static var canvasHaptics: Bool {
+        get { UserDefaults.standard.object(forKey: "canvasHaptics") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "canvasHaptics") }
     }
 
     static var fontSize: CGFloat {

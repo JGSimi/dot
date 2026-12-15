@@ -10,19 +10,38 @@ enum Shell {
         return "/bin/zsh"
     }
 
-    /// Roda o claude dentro de um shell de login interativo, para que PATH, nvm, brew etc.
-    /// resolvam como no terminal. Quando o claude sai, a janela vira um shell na mesma pasta.
-    static func claudeCommand(name: String) -> (executable: String, args: [String], execName: String) {
+    /// As opções de MCP são locais ao processo. Não muda as configurações dos clientes.
+    static func sessionCommand(tool: SessionTool, name: String, port: String) -> (executable: String, args: [String], execName: String) {
         let shell = userShell
-        let loginName = "-" + (shell as NSString).lastPathComponent  // "-zsh" = shell de login
-        let safe = name.replacingOccurrences(of: "'", with: "")
-        // Linha de status do Dot: guarda os limites do plano para a lateral (veja ClaudeStatusLine).
-        let settings = FileManager.default.fileExists(atPath: ClaudeStatusLine.settings.path)
-            ? " --settings '\(ClaudeStatusLine.settings.path)'" : ""
+        let loginName = "-" + (shell as NSString).lastPathComponent
+        func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let binary = Bundle.main.executableURL!.path
+        let arguments = ["--dot-mcp", port]
+        let brain = quote(Brain.root.path)
+        let command: String
+        switch tool {
+        case .claude:
+            let config = ["mcpServers": ["dot": ["command": binary, "args": arguments] as [String: Any]]]
+            let json = String(decoding: try! JSONSerialization.data(withJSONObject: config), as: UTF8.self)
+            let settings = FileManager.default.fileExists(atPath: ClaudeStatusLine.settings.path)
+                ? " --settings " + quote(ClaudeStatusLine.settings.path) : ""
+            command = """
+            claude --name \(quote(name))\(settings) --add-dir \(brain) --append-system-prompt "$(cat \(quote(Brain.sessionPrompt.path)) 2>/dev/null)" --mcp-config \(quote(json))
+            """
+        case .codex:
+            // TOML aceita strings e listas JSON sem barras escapadas.
+            func toml<T: Encodable>(_ value: T) -> String {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = .withoutEscapingSlashes
+                return String(decoding: try! encoder.encode(value), as: UTF8.self)
+            }
+            let config = "mcp_servers.dot={command=\(toml(binary)),args=\(toml(arguments))}"
+            command = "codex --add-dir \(brain) -c \(quote(config))"
+        }
         let script = """
-        claude --name '\(safe)'\(settings) --add-dir '\(Brain.root.path)' --append-system-prompt "$(cat '\(Brain.sessionPrompt.path)' 2>/dev/null)"
-        printf '\\n\\033[2m[claude encerrou. Shell aberto nesta pasta; digite claude para voltar]\\033[0m\\n'
-        exec \(shell) -l
+        \(command)
+        printf '\\n\\033[2m[\(tool.name) encerrou. Shell aberto nesta pasta.]\\033[0m\\n'
+        exec \(quote(shell)) -l
         """
         return (shell, ["-i", "-c", script], loginName)
     }
@@ -33,6 +52,8 @@ enum Shell {
         for key in env.keys where key.hasPrefix("CLAUDE") || key.hasPrefix("CLAUDECODE") {
             env.removeValue(forKey: key)
         }
+        env.removeValue(forKey: "CODEX_THREAD_ID")
+        env.removeValue(forKey: "CODEX_INTERNAL_ORIGINATOR_OVERRIDE")
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         env["TERM_PROGRAM"] = "Dot"
