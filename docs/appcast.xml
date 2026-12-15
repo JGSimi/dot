@@ -4,13 +4,13 @@
     <title>Dot</title>
     <link>https://jgsimi.github.io/dot/appcast.xml</link>
     <item>
-      <title>Dot 0.3.2</title>
-      <pubDate>Tue, 15 Dec 2026 05:13:28 +0000</pubDate>
-      <sparkle:version>16</sparkle:version>
-      <sparkle:shortVersionString>0.3.2</sparkle:shortVersionString>
+      <title>Dot 0.3.3</title>
+      <pubDate>Tue, 15 Dec 2026 05:26:17 +0000</pubDate>
+      <sparkle:version>19</sparkle:version>
+      <sparkle:shortVersionString>0.3.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[O Dot agora reconhece o campo vazio do Claude Code mesmo quando há uma sugestão em cinza. Isso libera avisos de conexão e mensagens que ficavam na fila. Também ajustamos a sincronização do terminal com a tela para reduzir atrasos ao digitar em tela cheia.]]></description>
-      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.3.2/Dot.dmg" type="application/octet-stream" sparkle:edSignature="ItOSJO0jgnVLuLOB5o8WBmgT/P3UZgV6czR1PR8waSEK5YK1PUapXFeAn4Y2n6IQFuCI3+AXZ5U7rRrF3lzPAw==" length="6896387" />
+      <description><![CDATA[O Dot agora reconhece quando o Claude termina de responder e libera a próxima mensagem ou conexão sem precisar apertar Esc. Se houver um rascunho ou um pedido de confirmação, a entrega continua aguardando.]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.3.3/Dot.dmg" type="application/octet-stream" sparkle:edSignature="0bZVvVxW0qiJe8W8f/Nky6Wouv/9nYOwt2+z2xFp0kwPjux521QttKHXyTX1sOqY7M7RCHeLThu7VhKvRMmSBA==" length="6895815" />
     </item>
   </channel>
 </rss>
