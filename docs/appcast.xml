@@ -4,13 +4,13 @@
     <title>Dot</title>
     <link>https://jgsimi.github.io/dot/appcast.xml</link>
     <item>
-      <title>Dot 0.3.3</title>
-      <pubDate>Tue, 15 Dec 2026 05:26:17 +0000</pubDate>
-      <sparkle:version>19</sparkle:version>
-      <sparkle:shortVersionString>0.3.3</sparkle:shortVersionString>
+      <title>Dot 0.3.4</title>
+      <pubDate>Tue, 15 Dec 2026 05:48:47 +0000</pubDate>
+      <sparkle:version>22</sparkle:version>
+      <sparkle:shortVersionString>0.3.4</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[O Dot agora reconhece quando o Claude termina de responder e libera a próxima mensagem ou conexão sem precisar apertar Esc. Se houver um rascunho ou um pedido de confirmação, a entrega continua aguardando.]]></description>
-      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.3.3/Dot.dmg" type="application/octet-stream" sparkle:edSignature="0bZVvVxW0qiJe8W8f/Nky6Wouv/9nYOwt2+z2xFp0kwPjux521QttKHXyTX1sOqY7M7RCHeLThu7VhKvRMmSBA==" length="6895815" />
+      <description><![CDATA[Use ⌘K para buscar sessões e ações e ⇧⌘K para ir à próxima sessão que precisa de você. O canvas aproveita melhor o espaço e recupera o zoom ao voltar da mesma sessão expandida. As abas compactas mostram a tarefa e a ferramenta. Ao abrir um projeto, você pode escolher Codex ou Claude.]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.3.4/Dot.dmg" type="application/octet-stream" sparkle:edSignature="slIGot2ZktGGtTQojiiqOUc9LvEkTx0Izu6e7EOCYymZRqwRvCHBF7yILJMV9a1E0x/WoITPNLnRp8uBzbXIAA==" length="7011620" />
     </item>
   </channel>
 </rss>
