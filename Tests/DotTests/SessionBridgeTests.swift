@@ -4,6 +4,44 @@ import XCTest
 
 final class SessionBridgeTests: XCTestCase {
     @MainActor
+    func testClaudeDoneReleasesSecondConnectionWithoutEscapeOrStopHook() async {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory
+        let claude = Session(directory: directory, handle: "dot-1", tool: .claude)
+        let first = Session(directory: directory, handle: "dot-3", tool: .codex)
+        let second = Session(directory: directory, handle: "dot-2", tool: .codex)
+        let link = Connection(a: claude, b: second)
+        let view = claude.terminal
+        let row = view.terminalDimensions.rows - 3
+        let esc = "\u{1b}["
+        func prompt(_ text: String) {
+            view.feed(text: "\(esc)?2004h\(esc)2J\(esc)\(row);1H──── dot-1 ─\r\n❯\u{a0}\(text)\r\n────\r\n  ⏵⏵ auto mode on\(esc)\(row+1);3H")
+        }
+        func signal(_ state: String) async {
+            view.feed(text: "\u{1b}]7501;state=\(state)\u{7}")
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        prompt("")
+        claude.pendingNotices.append(.init(text: "primeira", peerID: first.statusID))
+        XCTAssertEqual(claude.takeNextNotice(now: 1)?.peerID, first.statusID)
+        await signal("working")
+        XCTAssertEqual(claude.activity, .working)
+        claude.pendingNotices.append(.init(text: "segunda", peerID: second.statusID))
+        XCTAssertNil(claude.takeNextNotice(now: 3))
+        XCTAssertEqual(link.waitingLabel, "Aguardando Claude")
+        await signal("done")
+        XCTAssertEqual(claude.activity, .ready)
+        prompt("rascunho")
+        XCTAssertNil(claude.takeNextNotice(now: 4))
+        prompt("")
+        XCTAssertEqual(claude.takeNextNotice(now: 5)?.peerID, second.statusID)
+        XCTAssertNil(link.waitingLabel)
+        XCTAssertNil(claude.takeNextNotice(now: 7))
+    }
+
+    @MainActor
     func testConnectedClientsExchangeMessagesOnlyWhileLinked() {
         _ = NSApplication.shared
         let directory = URL(fileURLWithPath: "/tmp")

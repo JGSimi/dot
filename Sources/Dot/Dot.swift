@@ -23,14 +23,14 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
         let peerID: String?
     }
     var pendingNotices: [Notice] = []
-    var nextDelivery: TimeInterval = 0
+    private var nextDelivery: TimeInterval = 0
     private(set) var title = ""
     var needsAttention = false
     private(set) var exited = false
     /// Id do arquivo de estado (`SessionStatus`); novo a cada sessão, então estado de outra não se mistura.
     let statusID = UUID().uuidString
-    /// O Codex sinaliza mudanças de estado pela sequência OSC 7501.
-    private var codexStatus: TerminalOscObservation?
+    /// Claude e Codex sinalizam mudanças de estado pela sequência OSC 7501.
+    private var terminalStatus: TerminalOscObservation?
     private(set) var activity: SessionActivity = .idle
 
     var onChange: ((Session) -> Void)?
@@ -51,6 +51,21 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
         terminal.optionAsMetaKey = true
         terminal.processDelegate = self
         terminal.onKeyDown = { [weak self] event in self?.userKey(event) }
+        terminalStatus = terminal.observeOscEvents(codes: [7501]) { [weak self] event in
+            let state = String(decoding: event.payload, as: UTF8.self).split(separator: ":").first
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.exited else { return }
+                switch state {
+                case "state=idle": self.setActivity(self.activity == .working ? .ready : .idle)
+                // O Claude iniciado pelo shell pode terminar sem um hook Stop ou outro idle.
+                case "state=done": self.setActivity(.ready)
+                case "state=working", "state=running", "state=busy": self.setActivity(.working)
+                case "state=waiting", "state=blocked", "state=attention": self.setActivity(.attention)
+                case "state=clear": self.setActivity(.idle)
+                default: break
+                }
+            }
+        }
     }
 
     /// Chamar depois que o terminal já está na tela com o tamanho certo (o PTY nasce com esse tamanho).
@@ -59,19 +74,6 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
         self.picker = picker
         let cmd = Shell.sessionCommand(tool: tool, name: handle, port: bridge.name, conversation: conversation, picker: picker)
         SessionStatusWatcher.shared.register(self)
-        codexStatus = terminal.observeOscEvents(codes: [7501]) { [weak self] event in
-            let state = String(decoding: event.payload, as: UTF8.self).split(separator: ":").first
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.exited else { return }
-                switch state {
-                case "state=idle": self.setActivity(self.activity == .working ? .ready : .idle)
-                case "state=working", "state=running", "state=busy": self.setActivity(.working)
-                case "state=waiting", "state=blocked", "state=attention": self.setActivity(.attention)
-                case "state=clear": self.setActivity(.idle)
-                default: break
-                }
-            }
-        }
         let env = Shell.environment() + ["DOT_STATUS_FILE=\(SessionStatus.file(for: statusID).path)"]
         terminal.startProcess(executable: cmd.executable, args: cmd.args,
                               environment: env, execName: cmd.execName,
@@ -125,6 +127,14 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     }
 
     // MARK: - Estado
+
+    func takeNextNotice(now: TimeInterval) -> Notice? {
+        guard !pendingNotices.isEmpty, !exited, now >= nextDelivery,
+              activity != .working, activity != .attention,
+              terminal.isIdlePrompt(for: tool) else { return nil }
+        nextDelivery = now + 1
+        return pendingNotices.removeFirst()
+    }
 
     /// `persist`: a mudança veio do Dot (não de um hook) e vai para o arquivo, para o próximo hook partir dela.
     func setActivity(_ new: SessionActivity, persist: Bool = false, reason: String = "") {
