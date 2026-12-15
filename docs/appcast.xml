@@ -4,13 +4,13 @@
     <title>Dot</title>
     <link>https://jgsimi.github.io/dot/appcast.xml</link>
     <item>
-      <title>Dot 0.3.0</title>
-      <pubDate>Tue, 15 Dec 2026 04:17:59 +0000</pubDate>
-      <sparkle:version>10</sparkle:version>
-      <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
+      <title>Dot 0.3.1</title>
+      <pubDate>Tue, 15 Dec 2026 04:45:33 +0000</pubDate>
+      <sparkle:version>13</sparkle:version>
+      <sparkle:shortVersionString>0.3.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[Agora você pode abrir sessões do Claude e do Codex no mesmo projeto e conectá-las no canvas. Claude aparece em laranja e Codex em azul. A navegação ganhou zoom no ponteiro, rolagem mais suave e resposta tátil opcional no trackpad ao alinhar cartões e chegar a 100% de zoom.]]></description>
-      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.3.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="OgtYz3uPZzRR2VNxj2JOQw+fF5WYLfDEEJ4/eKQNM9pGE1y38PAIkPLOL8k/qn15Sz0ahueYMX8F0jfZcDg5Dg==" length="6830394" />
+      <description><![CDATA[O terminal em foco continua atualizando enquanto você digita, mesmo quando o macOS marca a janela como encoberta. O Dot identifica o Claude em laranja e o Codex em azul, inclusive ao trocar de ferramenta pelo shell. As conexões mostram qual sessão ainda aguarda o aviso. A partir desta versão, o Dot salva os cartões e retoma cada conversa pelo ID disponível. Para conversas de versões anteriores, use Arquivo → Retomar conversa.]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.3.1/Dot.dmg" type="application/octet-stream" sparkle:edSignature="Vw9AZ5adkZIM0c+X7WgRUch3tsDWJB8wfUiLE/03slDYkF24IBO48Mp5dhYRlafhjiFGGv8O/apq4N/dV9aeDQ==" length="6897968" />
     </item>
   </channel>
 </rss>
