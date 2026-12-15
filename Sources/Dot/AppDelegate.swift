@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Só é chamado quando não há janela aberta (senão a janela atende primeiro).
     @objc func newDot(_ sender: Any?) {
-        guard let url = FolderPicker.choose(startingAt: nil) else { return }
-        openWindow(sessions: [SessionLocation(directory: url)])
+        guard let project = FolderPicker.chooseProject(startingAt: nil) else { return }
+        openWindow(sessions: [project])
     }
 }

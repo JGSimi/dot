@@ -71,3 +71,38 @@ struct CanvasFeedback {
         return true
     }
 }
+
+/// Escolhe quantas linhas cabem por projeto para deixar as sessões o mais
+/// legíveis possível em "Ver tudo". Um projeto sempre ocupa colunas inteiras.
+enum CanvasArrangement {
+    static func rows(counts: [Int], viewport: NSSize, pages: [NSRect] = []) -> Int {
+        let size = CanvasStyle.cardSize, grid = CanvasStyle.grid
+        let pageWidth = pages.map(\.width).max().map { $0 + 6 * grid } ?? 0
+        let pageHeight = pages.reduce(CGFloat.zero) { $0 + $1.height + 4 * grid } - 4 * grid
+        var best = 1, scale: CGFloat = 0
+        for rows in 1...max(1, counts.max() ?? 0) {
+            let columns = counts.reduce(0) { $0 + ($1 + rows - 1) / rows }
+            let width = CGFloat(columns) * (size.width + 6 * grid) - 6 * grid + 2 * CanvasStyle.groupPadding
+            let height = CGFloat(rows) * (size.height + 4 * grid) - 4 * grid + CanvasStyle.groupTop + CanvasStyle.groupPadding
+            let fit = min(viewport.width / (width + pageWidth + 96),
+                          (viewport.height - 60) / (max(height, pageHeight) + 96))
+            if fit > scale { scale = fit; best = rows }
+        }
+        return best
+    }
+
+    static func frames(counts: [Int], viewport: NSSize, pages: [NSRect] = []) -> [[NSRect]] {
+        let rows = rows(counts: counts, viewport: viewport, pages: pages)
+        let size = CanvasStyle.cardSize, grid = CanvasStyle.grid
+        var x = CanvasStyle.layoutInset
+        return counts.map { count in
+            let columns = (count + rows - 1) / rows
+            defer { x += CGFloat(columns) * (size.width + 6 * grid) }
+            return (0..<count).map { index in
+                NSRect(x: x + CGFloat(index / rows) * (size.width + 6 * grid),
+                       y: CanvasStyle.layoutInset + CGFloat(index % rows) * (size.height + 4 * grid),
+                       width: size.width, height: size.height)
+            }
+        }
+    }
+}

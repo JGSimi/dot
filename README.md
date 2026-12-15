@@ -11,6 +11,9 @@ Terminal nativo de macOS para trabalhar com [Claude Code](https://claude.com/cla
 - **Dots e sessões.** Cada pasta de projeto é um dot na lateral. Abra Claude em laranja (`⌘T`) ou Codex em azul (`⇧⌘T`).
   A cor acompanha a ferramenta que está rodando, mesmo quando você troca pelo shell.
   `⌘1…9` troca de sessão, `⌃1…9` troca de dot.
+- **Buscar sessões e ações** (`⌘K`). Digite parte da tarefa, do projeto, da ferramenta ou do estado.
+  Use as setas e Return para abrir um resultado. Esc devolve o foco à vista anterior.
+  `⇧⌘K` leva ao próximo pedido de atenção ou, se não houver nenhum, a uma sessão pronta.
 - **Arquivos à mão.** Explorador próprio (`⌘B`), arrastar arquivo para o terminal escreve `@caminho` no prompt,
   clique duplo abre a pré-visualização ao lado.
 - **Modo workflow** (`⌘E`). Canvas infinito com todas as sessões. Conecte duas sessões arrastando um ponto azul
@@ -44,6 +47,11 @@ O cliente aberto pelo shell recebe um comando local para enviar mensagens pela m
 Os clientes podem pedir autorização para fazer o envio.
 
 ## Navegar no canvas
+
+- **Organizar** distribui as sessões de cada projeto em colunas de acordo com o espaço disponível.
+  O Dot conserva os cartões já posicionados quando você adiciona outra sessão.
+- **Ver tudo** enquadra os cartões mantendo suas posições e tamanhos. Ao expandir uma sessão e voltar
+  com `⌘E`, o canvas recupera o enquadramento anterior se você continuou na mesma sessão.
 
 - No trackpad, deslize dois dedos para mover o canvas e faça a pinça para dar zoom. No Magic Mouse, deslize um dedo.
   O zoom inteligente alterna entre o cartão sob o ponteiro e a visão geral.

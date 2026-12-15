@@ -53,12 +53,18 @@ final class WorkflowView: NSView {
     let scroll = NSScrollView()
     let canvas = WorkflowCanvas(frame: NSRect(x: 0, y: 0, width: 19200, height: 14400))
     private let grid = GridView()
+    var onPending: (() -> Void)?
+    private let pending = TextButton(symbol: "arrow.right.circle.fill", title: "")
     private let actions = WorkflowView.panel()
+    private let arrangeButton = TextButton(symbol: "rectangle.3.group", title: "Organizar")
+    private let fitButton = TextButton(symbol: "viewfinder", title: "Ver tudo")
+    private let more = HeaderButton(symbol: "ellipsis", label: "Mais ações do canvas")
     private let zoomBar = WorkflowView.panel()
     private let zoomLabel = TextButton(symbol: nil, title: "100%")
     private let tip = WorkflowView.panel()
     private let tipLabel = NSTextField(labelWithString: "")
     private var monitor: Any?
+    var initialViewport: CanvasViewport?
     private var didInitialFit = false
     private var pendingFit: DispatchWorkItem?
     private var gesture = CanvasScrollGesture()
@@ -83,6 +89,7 @@ final class WorkflowView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        clipsToBounds = true
         layer?.backgroundColor = Theme.canvas.cgColor
 
         grid.frame = bounds
@@ -106,13 +113,18 @@ final class WorkflowView: NSView {
                                                name: NSView.boundsDidChangeNotification, object: scroll.contentView)
 
         // Ações no alto à direita, com nome.
-        let arrange = TextButton(symbol: "rectangle.3.group", title: "Organizar")
-        arrange.action = { [weak self] in self?.arrange(animated: true) }
-        let fit = TextButton(symbol: "viewfinder", title: "Ver tudo")
-        fit.action = { [weak self] in self?.fitAll(animated: true) }
+        arrangeButton.action = { [weak self] in self?.arrange(animated: true) }
+        arrangeButton.toolTip = "Reorganizar os cartões e restaurar os tamanhos"
+        fitButton.action = { [weak self] in self?.fitAll(animated: true) }
+        fitButton.toolTip = "Enquadrar todos os cartões (0 no canvas)"
         localhostButton.action = { [weak self] in self?.showServersMenu() }
         localhostButton.isHidden = true
-        for b in [localhostButton, arrange, fit] { actions.addSubview(b) }
+        for b in [localhostButton, arrangeButton, fitButton] { actions.addSubview(b) }
+        more.action = { [weak self] in self?.showMore() }
+        actions.addSubview(more)
+        pending.isHidden = true
+        pending.action = { [weak self] in self?.onPending?() }
+        addSubview(pending)
 
         // Zoom embaixo à esquerda: − 100% +.
         let minus = HeaderButton(symbol: "minus", label: "Diminuir zoom")
@@ -123,6 +135,7 @@ final class WorkflowView: NSView {
         zoomLabel.action = { [weak self] in self?.resetZoom() }
         zoomBar.addSubview(minus); zoomBar.addSubview(zoomLabel); zoomBar.addSubview(plus)
 
+        tipLabel.lineBreakMode = .byTruncatingTail
         tipLabel.font = NSFont.systemFont(ofSize: 12)
         tipLabel.textColor = NSColor(white: 1, alpha: 0.75)
         tip.addSubview(tipLabel)
@@ -133,11 +146,24 @@ final class WorkflowView: NSView {
 
     override func layout() {
         super.layout()
+        pending.sizeToFit()
+        pending.frame = NSRect(x: 14, y: bounds.height - 46, width: pending.frame.width, height: 32)
+        let available = bounds.width - (pending.isHidden ? 28 : pending.frame.maxX + 24)
+        let buttons = [localhostButton, arrangeButton, fitButton]
+        buttons.forEach { $0.sizeToFit() }
+        let compact = buttons.filter { $0 !== localhostButton || !servers.isEmpty }
+            .reduce(CGFloat(8)) { $0 + $1.frame.width + 2 } > available
+        localhostButton.isHidden = servers.isEmpty || compact
+        arrangeButton.isHidden = compact
+        fitButton.isHidden = compact && available < fitButton.frame.width + 40
+        more.isHidden = !compact
         var x: CGFloat = 5
-        for case let b as TextButton in actions.subviews where !b.isHidden {
-            b.sizeToFit(); b.frame = NSRect(x: x, y: 5, width: b.frame.width, height: 26); x += b.frame.width + 2
+        for button in actions.subviews where !button.isHidden {
+            let width = button === more ? 26 : button.frame.width
+            button.frame = NSRect(x: x, y: 5, width: width, height: 26)
+            x += width + 2
         }
-        actions.frame = NSRect(x: bounds.width - x - 3 - 14, y: bounds.height - 36 - 12, width: x + 3, height: 36)
+        actions.frame = NSRect(x: bounds.width - x - 3 - 14, y: bounds.height - 48, width: x + 3, height: 36)
 
         let subs = zoomBar.subviews
         subs[0].frame = NSRect(x: 5, y: 5, width: 26, height: 26)
@@ -146,9 +172,19 @@ final class WorkflowView: NSView {
         zoomBar.frame = NSRect(x: 14, y: 14, width: 128, height: 36)
 
         tipLabel.sizeToFit()
-        let tw = tipLabel.frame.width + 28
-        tip.frame = NSRect(x: (bounds.width - tw) / 2, y: 14, width: tw, height: 36)
-        tipLabel.frame.origin = NSPoint(x: 14, y: (36 - tipLabel.frame.height) / 2)
+        let tw = min(tipLabel.frame.width + 28, bounds.width - 28)
+        let tx = max(zoomBar.frame.maxX + 8, (bounds.width - tw) / 2)
+        let stacked = tx + tw > bounds.width - 14
+        tip.frame = NSRect(x: stacked ? 14 : tx, y: stacked ? 58 : 14, width: tw, height: 36)
+        tipLabel.frame = NSRect(x: 14, y: (36 - tipLabel.frame.height) / 2, width: max(0, tw - 28), height: tipLabel.frame.height)
+    }
+
+    private func showMore() {
+        let menu = NSMenu()
+        if fitButton.isHidden { menu.addItem(ClosureMenuItem("Ver tudo") { [weak self] in self?.fitAll(animated: true) }) }
+        menu.addItem(ClosureMenuItem("Organizar cartões") { [weak self] in self?.arrange(animated: true) })
+        if !servers.isEmpty { menu.addItem(ClosureMenuItem("Abrir localhost") { [weak self] in self?.showServersMenu() }) }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY), in: more)
     }
 
     // MARK: Gestos: dois dedos movem, pinça e ⌘+rolagem dão zoom, toque duplo aproxima
@@ -189,7 +225,7 @@ final class WorkflowView: NSView {
         guard e.window === window, superview != nil else { return e }
         switch e.type {
         case .keyDown:
-            if e.keyCode == 53, canvas.isLinking { canvas.cancelLink(); return nil }
+            if e.keyCode == 53, canvas.isLinking, !(window?.firstResponder is NSTextView) { canvas.cancelLink(); return nil }
         case .leftMouseDown, .otherMouseDown:
             guard isOverCanvas(e) else { return e }
             interruptNavigation()
@@ -282,17 +318,28 @@ final class WorkflowView: NSView {
         guard let host else { return }
         let sessions = host.dots.flatMap(\.sessions)
         canvas.sync(dots: host.dots, current: host.currentSession, connections: host.connections)
-        if sessions.contains(where: { $0.canvasFrame == nil }) { arrange(animated: didInitialFit, onlyNew: didInitialFit) }
+        if sessions.contains(where: { $0.canvasFrame == nil }) {
+            arrange(animated: false, onlyNew: sessions.contains { $0.canvasFrame != nil })
+        }
         if !didInitialFit, !sessions.isEmpty, bounds.width > 100 {
             didInitialFit = true
             scheduleInitialFit()
         }
         updateTip()
+        updatePending()
         zoomChanged()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        // Na visão geral, manter todos os grupos visíveis. Depois de um gesto,
+        // manter o ponto que o usuário estava vendo no centro da área útil.
+        let old = didInitialFit && frame.size != newSize ? viewport : nil
+        let overview = old != nil && canvas.contentRect().map { scroll.contentView.bounds.contains($0) } == true
         super.setFrameSize(newSize)
+        if let old, newSize.width > 100, newSize.height > 100 {
+            if overview { fitAll(animated: false) }
+            else { navigate(to: old, duration: 0) }
+        }
         if !didInitialFit, newSize.width > 100, canvas.contentRect() != nil {
             didInitialFit = true
             scheduleInitialFit()
@@ -300,6 +347,11 @@ final class WorkflowView: NSView {
     }
 
     private func scheduleInitialFit() {
+        if let initialViewport {
+            self.initialViewport = nil
+            apply(initialViewport)
+            return
+        }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.window != nil else { return }
             self.fitAll(animated: false)
@@ -310,39 +362,70 @@ final class WorkflowView: NSView {
         }
     }
 
+    func updatePending() {
+        let sessions = host?.dots.flatMap(\.sessions) ?? []
+        let waiting = sessions.filter { $0.activity == .attention }.count
+        let ready = sessions.filter { $0.activity == .ready }.count
+        pending.isHidden = waiting + ready == 0
+        if waiting > 0 {
+            pending.title = waiting == 1 ? "1 precisa de você" : "\(waiting) precisam de você"
+            pending.tint = Theme.attention
+        } else {
+            pending.title = ready == 1 ? "1 sessão pronta" : "\(ready) sessões prontas"
+            pending.tint = Theme.ready
+        }
+        pending.toolTip = "Ir para a próxima sessão pendente (⇧⌘K)"
+        needsLayout = true
+    }
+
     func updateTip() {
-        guard let host else { return }
         if let from = canvas.linkSource, canvas.linkByClick {
-            tipLabel.stringValue = "Clique na sessão que vai trabalhar com \(from.handle). Esc cancela."
+            tipLabel.stringValue = "Esc cancela  ·  Conectar \(from.handle) a outra sessão"
             tip.isHidden = false
         } else if canvas.nothingFocused {
-            tipLabel.stringValue = "Setas ou Tab escolhem, Return entra. + e − dão zoom, 0 mostra tudo."
+            tipLabel.stringValue = "← ↑ ↓ →  Escolher     ↩  Entrar     0  Ver tudo"
             tip.isHidden = false
         } else {
-            tipLabel.stringValue = "Para conectar, passe o mouse numa sessão e arraste um ponto azul até outra."
-            tip.isHidden = host.dots.flatMap(\.sessions).count < 2 || !host.connections.isEmpty
+            tip.isHidden = true
         }
         needsLayout = true
     }
 
-    /// Uma coluna por dot, sessões empilhadas, tudo na grade.
+    /// Só "Organizar" pode mover os cartões que já têm posição, inclusive ao restaurar.
     func arrange(animated: Bool, onlyNew: Bool = false) {
         guard let host else { return }
-        let g = CanvasStyle.grid, size = CanvasStyle.cardSize
-        var x: CGFloat = CanvasStyle.layoutInset
-        for dot in host.dots {
-            var y: CGFloat = CanvasStyle.layoutInset
-            var widest: CGFloat = size.width
-            for s in dot.sessions {
-                let f = NSRect(x: x, y: y, width: size.width, height: size.height)
-                if !onlyNew || s.canvasFrame == nil { s.canvasFrame = f }
-                let cur = s.canvasFrame ?? f
-                widest = max(widest, cur.width)
-                y = CanvasStyle.snap(max(y, cur.maxY) + g * 4)
+        let dots = host.dots, pages = WebPage.open.map(\.frame)
+        let targets = CanvasArrangement.frames(counts: dots.map { $0.sessions.count }, viewport: bounds.size, pages: pages)
+        let existing = dots.flatMap(\.sessions).compactMap(\.canvasFrame)
+        var occupied = onlyNew ? existing + pages : []
+        let gap = CanvasStyle.grid * 4
+        for (dot, frames) in zip(dots, targets) {
+            for (session, frame) in zip(dot.sessions, frames) {
+                if onlyNew && session.canvasFrame != nil { continue }
+                var target = frame
+                if onlyNew {
+                    let siblings = dot.sessions.compactMap(\.canvasFrame)
+                    if let first = siblings.first {
+                        // Aproveita uma vaga da grade antes de prolongar o grupo.
+                        let candidates = frames.map { $0.offsetBy(dx: first.minX - frames[0].minX, dy: first.minY - frames[0].minY) }
+                        let free = candidates.first { candidate in
+                            !occupied.contains { $0.insetBy(dx: -gap / 2, dy: -gap / 2).intersects(candidate) }
+                        }
+                        target.origin = free?.origin ?? NSPoint(x: first.minX, y: CanvasStyle.snap(siblings.map(\.maxY).max()! + gap))
+                    } else if let right = occupied.map(\.maxX).max() {
+                        target.origin.x = CanvasStyle.snap(right + 6 * CanvasStyle.grid)
+                    }
+                    while let collision = occupied.first(where: { $0.insetBy(dx: -gap / 2, dy: -gap / 2).intersects(target) }) {
+                        target.origin.y = CanvasStyle.snap(collision.maxY + gap)
+                    }
+                    occupied.append(target)
+                }
+                session.canvasFrame = target
             }
-            x = CanvasStyle.snap(x + widest + g * 6)
         }
-        if !onlyNew { canvas.arrangePages(x: x) }
+        if !onlyNew, let right = targets.flatMap({ $0 }).map(\.maxX).max() {
+            canvas.arrangePages(x: right + 6 * CanvasStyle.grid)
+        }
         canvas.applyFrames(animated: animated && !onlyNew && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         if animated && !onlyNew { fitAll(animated: true) }
     }
@@ -359,7 +442,7 @@ final class WorkflowView: NSView {
     }
     private var motion: Motion?
     private var displayLink: CADisplayLink?
-    private var viewport: CanvasViewport {
+    var viewport: CanvasViewport {
         let r = scroll.contentView.bounds
         return CanvasViewport(center: NSPoint(x: r.midX, y: r.midY), scale: scroll.magnification)
     }
@@ -396,7 +479,7 @@ final class WorkflowView: NSView {
     private func navigate(to target: CanvasViewport, duration: TimeInterval, kind: MotionKind = .framing) {
         pendingFit?.cancel()
         pendingFit = nil
-        guard duration > 0, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        guard duration > 0, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             interruptNavigation()
             apply(target)
             return
@@ -464,6 +547,11 @@ final class WorkflowView: NSView {
 
     func revealCard(_ card: CanvasCard) { revealFrame(card.frame) }
 
+    func focusSession(_ session: Session) {
+        if canvas.isLinking { canvas.cancelLink() }
+        if let card = canvas.card(for: session) { focus(card) }
+    }
+
     func reveal(_ session: Session) {
         if let frame = session.canvasFrame { revealFrame(frame) }
     }
@@ -475,17 +563,14 @@ final class WorkflowView: NSView {
     private func scanServers() {
         LocalServers.scan { [weak self] found in
             guard let self, self.window != nil else { return }
+            let visibilityChanged = self.servers.isEmpty != found.isEmpty
             self.servers = found
             let ports = Set(found.map(\.port))
             for p in WebPage.open { p.card.setServerRunning(p.port.map(ports.contains) ?? false) }
-            let show = !found.isEmpty
-            if self.localhostButton.isHidden == show {
-                self.localhostButton.isHidden = !show
-                self.localhostButton.title = found.count == 1 ? "Abrir localhost:\(found[0].port)" : "Abrir localhost"
+            let title = found.count == 1 ? "Abrir localhost:\(found[0].port)" : "Abrir localhost"
+            if self.localhostButton.title != title || visibilityChanged {
+                self.localhostButton.title = title
                 self.needsLayout = true
-            } else if show {
-                let t = found.count == 1 ? "Abrir localhost:\(found[0].port)" : "Abrir localhost"
-                if self.localhostButton.title != t { self.localhostButton.title = t; self.needsLayout = true }
             }
         }
     }
@@ -514,7 +599,8 @@ final class WorkflowView: NSView {
             item.state = WebPage.open.contains { $0.port == s.port } ? .on : .off
             menu.addItem(item)
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: localhostButton.frame.minX, y: localhostButton.frame.minY - 4), in: actions)
+        let anchor = localhostButton.isHidden ? more.frame : localhostButton.frame
+        menu.popUp(positioning: nil, at: NSPoint(x: anchor.minX, y: anchor.minY - 4), in: actions)
     }
 
     func pagesChanged() { updateTip() }
@@ -853,7 +939,7 @@ final class WorkflowCanvas: NSView {
     }
 
     private func groupRect(_ dot: Dot) -> NSRect? {
-        let frames = dot.sessions.compactMap { cards[ObjectIdentifier($0)]?.frame }
+        let frames = dot.sessions.compactMap(\.canvasFrame)
         guard var r = frames.first else { return nil }
         for f in frames.dropFirst() { r = r.union(f) }
         let p = CanvasStyle.groupPadding
@@ -1048,7 +1134,12 @@ final class WorkflowCanvas: NSView {
     /// O hook avisou que a sessão mudou de estado: só o cartão dela se redesenha.
     func titleChanged(_ s: Session) { cards[ObjectIdentifier(s)]?.updateTitle() }
 
-    func activityChanged(_ s: Session) { cards[ObjectIdentifier(s)]?.applyActivity(animated: true) }
+    func card(for session: Session) -> SessionCard? { cards[ObjectIdentifier(session)] }
+
+    func activityChanged(_ s: Session) {
+        card(for: s)?.applyActivity(animated: true)
+        workflow?.updatePending()
+    }
 
     /// Uma sessão mandou mensagem para a outra: a ligação entre elas acende por um instante.
     func flashConnection(from a: Session, to b: Session) {
@@ -1387,6 +1478,8 @@ final class GroupHeader: NSView {
 
     func update(name n: String, count c: Int, color: NSColor) {
         name.stringValue = n
+        name.lineBreakMode = .byTruncatingMiddle
+        name.toolTip = n
         count.stringValue = c == 1 ? "1 sessão" : "\(c) sessões"
         chip.backgroundColor = color.cgColor
         needsLayout = true
@@ -1397,12 +1490,13 @@ final class GroupHeader: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         chip.frame = CGRect(x: 4, y: (bounds.height - 14) / 2, width: 14, height: 14)
         CATransaction.commit()
-        name.sizeToFit()
-        name.frame.origin = NSPoint(x: 26, y: (bounds.height - name.frame.height) / 2)
-        count.sizeToFit()
-        count.frame.origin = NSPoint(x: name.frame.maxX + 8, y: (bounds.height - count.frame.height) / 2)
         add.sizeToFit()
         add.frame.origin = NSPoint(x: bounds.width - add.frame.width, y: (bounds.height - 26) / 2)
+        count.sizeToFit()
+        name.sizeToFit()
+        let limit = max(0, add.frame.minX - count.frame.width - 46)
+        name.frame = NSRect(x: 26, y: (bounds.height - name.frame.height) / 2, width: min(limit, name.frame.width), height: name.frame.height)
+        count.frame.origin = NSPoint(x: name.frame.maxX + 8, y: (bounds.height - count.frame.height) / 2)
     }
 }
 
@@ -1522,7 +1616,11 @@ final class SessionCard: CanvasCard {
 
     func updateTitle() {
         let text = session.taskTitle ?? ""
-        if titleLabel.stringValue != text { titleLabel.stringValue = text }
+        if titleLabel.stringValue != text {
+            titleLabel.stringValue = text
+            titleLabel.toolTip = text
+            needsLayout = true
+        }
     }
 
     func update(dot: Dot, number: Int, focused: Bool, linkedTo: [String]) {
@@ -1532,6 +1630,7 @@ final class SessionCard: CanvasCard {
         if accent != Theme.accent(for: dot.name) { accent = Theme.accent(for: dot.name); shownActivity = nil }
         applyActivity(animated: false)
         handleLabel.stringValue = session.handle
+        handleLabel.toolTip = session.handle
         toolLabel.stringValue = session.tool.name
         toolLabel.textColor = session.tool.color
         toolLabel.sizeToFit()
@@ -1607,12 +1706,7 @@ final class SessionCard: CanvasCard {
         stateDot.removeAnimation(forKey: "breathe")
         stateDot.isHidden = a == .idle
         stateLabel.isHidden = a == .idle
-        switch a {
-        case .idle: stateLabel.stringValue = ""
-        case .working: stateLabel.stringValue = "Trabalhando"
-        case .ready: stateLabel.stringValue = "Pronta"
-        case .attention: stateLabel.stringValue = "Precisa de você"
-        }
+        stateLabel.stringValue = a.label
         stateLabel.textColor = a == .working ? Theme.textSecondary : Theme.textPrimary
         if a == .working { addBreathing() }
         needsLayout = true
@@ -1620,6 +1714,7 @@ final class SessionCard: CanvasCard {
 
     /// Respiração de 2 s no ponto (1 s indo, 1 s voltando), sem piscar.
     private func addBreathing() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let anim = CABasicAnimation(keyPath: "opacity")
         anim.fromValue = 1
         anim.toValue = 0.25

@@ -337,6 +337,8 @@ final class HeaderButton: HoverView {
         icon.contentTintColor = NSColor(white: 1, alpha: hovering ? 0.9 : 0.5)
     }
 
+    override func accessibilityPerformPress() -> Bool { action?(); return true }
+
     override func layout() { super.layout(); icon.frame = bounds }
 
     override func mouseUp(with event: NSEvent) {

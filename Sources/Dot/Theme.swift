@@ -15,6 +15,8 @@ enum Theme {
     static let tileRadius: CGFloat = Radius.tile
 
     // Texto e ícones sobre fundo escuro: todos com contraste de pelo menos 4,5:1 (texto) ou 3:1 (ícone).
+    static let attention = NSColor(srgbRed: 1, green: 0.57, blue: 0.53, alpha: 1)
+    static let ready = NSColor(srgbRed: 0.53, green: 0.84, blue: 0.68, alpha: 1)
     static let textPrimary = NSColor(white: 1, alpha: 0.92)
     static let textSecondary = NSColor(white: 1, alpha: 0.62)
     static let icon = NSColor(white: 1, alpha: 0.62)

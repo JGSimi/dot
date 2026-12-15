@@ -41,6 +41,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     private var closing = false
 
     private let sidebar = SidebarView()
+    private var search: QuickSearch?
+    private weak var previousResponder: NSResponder?
+    private var previousRange: NSRange?
     private let content = NSView()
     private let overlay = NameOverlayView()
     private let explorer = FileExplorerView()
@@ -52,6 +55,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     private let sessionBar = SessionBarView()
     private(set) var connections: [Connection] = []
     private var workflow: WorkflowView?
+    private var savedViewport: CanvasViewport?
+    private weak var expandedSession: Session?
     var isWorkflow: Bool { workflow != nil }
     private var brain: BrainView?
     var isBrain: Bool { brain != nil }
@@ -103,6 +108,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         explorer.isHidden = true
         explorer.onMention = { [weak self] text in
             guard let t = self?.currentSession?.terminal else { return }
+            if self?.isBrain == true { self?.exitBrain() }
             t.send(txt: text)
             self?.window?.makeFirstResponder(t)
         }
@@ -113,7 +119,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         preview.onClose = { [weak self] in self?.closePreview(nil) }
         preview.onResize = { [weak self] dx in
             guard let self else { return }
-            self.previewWidth += dx
+            self.previewWidth = min(max(self.preview.frame.width + dx, PreviewView.minWidth),
+                                    max(PreviewView.minWidth, (self.window?.contentView?.bounds.width ?? 0) - self.content.frame.minX - Self.minTerminalWidth))
             self.layoutPanels(animated: false)
             Settings.previewWidth = self.previewWidth
         }
@@ -123,7 +130,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         localhost.onClose = { [weak self] in self?.closeLocalhost() }
         localhost.onResize = { [weak self] dx in
             guard let self else { return }
-            self.localhostWidth += dx
+            self.localhostWidth = min(max(self.localhost.frame.width + dx, LocalhostView.minWidth),
+                                      max(LocalhostView.minWidth, (self.window?.contentView?.bounds.width ?? 0) - self.content.frame.minX - Self.minTerminalWidth))
             self.layoutPanels(animated: false)
             Settings.localhostWidth = self.localhostWidth
         }
@@ -146,7 +154,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         emptyState.autoresizingMask = [.width, .height]
         emptyState.isHidden = true
         emptyState.onOpen = { [weak self] in self?.newDot(nil) }
-        emptyState.onOpenRecent = { [weak self] url in self?.open(directory: url) }
+        emptyState.onOpenRecent = { [weak self] url, tool in self?.open(directory: url, tool: tool) }
         content.addSubview(emptyState)
         root.addSubview(content)
         root.addSubview(preview)
@@ -173,7 +181,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             addSession(directory: location.directory, tool: location.tool, restoring: location)
             if location.selected { selected = dot(for: location.directory) }
         }
-        if let first = selected ?? dots.first { select(first) }
+        if let first = selected ?? dots.first { select(first) } else { refresh() }
         layoutPanels(animated: false)
         _ = UsageMonitor.shared
         let args = CommandLine.arguments
@@ -327,6 +335,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             guard let self, event.window === self.window else { return event }
             let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
 
+            if self.search != nil {
+                // O campo recebe a edição normal. Atalhos de navegação saem da
+                // busca antes de mudar de vista, sem entregar texto ao terminal.
+                guard event.type == .keyDown, mods.contains(.command),
+                      let key = event.charactersIgnoringModifiers?.lowercased() else { return event }
+                if key == "w" || (key == "k" && mods == .command) {
+                    self.finishSearch(nil)
+                    return nil
+                }
+                if ["k", "n", "o", "t", "l", "j", "e", "b", "[", "]", "{", "}"].contains(key)
+                    || Self.digitKeyCodes.contains(event.keyCode) { self.finishSearch(nil) }
+            }
             if event.type == .keyDown, let n = Self.digitKeyCodes.firstIndex(of: event.keyCode) {
                 if mods == .command { self.selectSession(at: n); return nil }
                 if mods == .control { self.selectDot(at: n); return nil }
@@ -354,8 +374,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     }
 
     /// Abre a pasta como dot; se ela já é um dot, só vai até ele.
-    func open(directory: URL) {
-        if let existing = dot(for: directory) { select(existing) } else { addSession(directory: directory) }
+    func open(directory: URL, tool: SessionTool = .claude) {
+        if let existing = dot(for: directory) { select(existing, feedback: true) } else { addSession(directory: directory, tool: tool) }
     }
 
     /// Cria uma sessão na pasta, no dot dela (criando o dot se preciso).
@@ -381,6 +401,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         s.onChange = { [weak self] session in
             self?.workflow?.canvas.titleChanged(session)
             self?.sessionBar.titleChanged(session)
+            self?.updateSearch()
         }
         s.onIdentity = { [weak self] session, clientReplaced in
             guard let self, !self.closing else { return }
@@ -398,7 +419,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             self.workflowFocus(s)
         }
         s.onExit = { [weak self] s in self?.remove(s) }
-        s.onActivity = { [weak self] s in self?.workflow?.canvas.activityChanged(s) }
+        s.onActivity = { [weak self] s in
+            guard let self else { return }
+            self.workflow?.canvas.activityChanged(s)
+            self.sessionBar.titleChanged(s)
+            self.sidebar.reload(dots: self.dots, current: self.currentDot)
+            self.updateSearch()
+        }
         s.bridge.receive = { [weak self, weak s] request in
             guard let self, let s else { return .failure("Sessão encerrada.") }
             return self.relay(request, from: s)
@@ -425,7 +452,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             workflow?.reveal(s)
         }
         // Saindo da tela vazia: volta para o canvas, a vista padrão.
-        if started && dots.count == 1 && dot.sessions.count == 1 && !isWorkflow && !isBrain { enterWorkflow() }
+        if started && dots.count == 1 && dot.sessions.count == 1 && !isWorkflow && !isBrain {
+            layoutPanels(animated: false)
+            enterWorkflow()
+        }
     }
 
     /// Nome curto e único: pasta em minúsculas sem acentos/espaços + número (`dot-1`, `meu-app-2`).
@@ -450,6 +480,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     /// `feedback`: mostra o aviso de troca (atalhos e lateral; cliques na barra já são visíveis).
     func select(_ session: Session, in dot: Dot, feedback: Bool = false) {
+        if feedback {
+            workflow?.canvas.focusPage(nil)
+            workflow?.canvas.clearNothingFocused()
+        }
         let changed = session !== currentSession
         currentDot = dot
         dot.current = session
@@ -458,7 +492,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         if !isWorkflow {
             for d in dots { for s in d.sessions { s.terminal.isHidden = (s !== session) } }
         }
-        if changed && !isWorkflow {
+        if changed && !isWorkflow && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             session.terminal.alphaValue = 0
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.14
@@ -468,7 +502,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         }
         if isWorkflow && feedback { workflow?.reveal(session) }
         if isBrain && feedback { exitBrain() }
-        window?.makeFirstResponder(session.terminal)
+        if search == nil { window?.makeFirstResponder(session.terminal) }
         let previewChanged = syncPreview()
         refresh()
         save()
@@ -506,12 +540,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         if dot.sessions.isEmpty {
             dots.remove(at: di)
             if dots.isEmpty {
+                currentDot = nil
+                dot.current = nil
+                preview.stop()
                 // Sem fechar a janela: a tela vazia diz o que fazer.
                 Settings.openSessions = []
                 if isWorkflow { exitWorkflow() }
                 if isBrain { exitBrain() }
                 if localhostOpen { closeLocalhost(animated: false) }
                 refresh()
+                layoutPanels(animated: false)
                 return
             }
             if currentDot === dot { select(dots[min(di, dots.count - 1)], feedback: true) } else { refresh() }
@@ -524,9 +562,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     private func refresh() {
         emptyState.isHidden = !dots.isEmpty
-        if dots.isEmpty { emptyState.setRecent(Settings.lastDirectory); window?.makeFirstResponder(nil) }
+        if dots.isEmpty {
+            emptyState.setRecent(Settings.lastDirectory)
+            if search == nil { window?.makeFirstResponder(nil) }
+            window?.title = "Dot"
+            window?.representedURL = nil
+        }
+        updateSearch()
         sidebar.reload(dots: dots, current: currentDot)
         sessionBar.reload(dot: currentDot)
+        explorer.tool = currentSession?.tool ?? .claude
+        localhost.tool = currentSession?.tool
         sidebar.brainOn = isBrain
         sidebar.localhostOn = localhostOpen
         if localhostOpen {
@@ -535,7 +581,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         }
         Brain.ensureProjectNotes(dots.map { ($0.name, $0.directory.path) })
         workflow?.reload()
-        sidebar.explorerOpen = explorerVisible
         if explorerVisible, let d = currentDot { explorer.show(tree: d.tree, title: d.name) }
         if let d = currentDot {
             window?.title = d.name
@@ -554,11 +599,88 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         if let d = currentDot { Settings.lastDirectory = d.directory }
     }
 
+    // MARK: - Busca e navegação
+
+    @objc func toggleSearch(_ sender: Any?) {
+        if search != nil { finishSearch(nil); return }
+        guard let window, let root = window.contentView else { return }
+        commandTimer?.invalidate()
+        sidebar.commandHeld = false
+        let text = window.firstResponder as? NSTextView
+        previousRange = text?.selectedRange()
+        if let text, text.isFieldEditor {
+            previousResponder = text.delegate as? NSResponder
+        } else {
+            previousResponder = window.firstResponder
+        }
+        let view = QuickSearch(frame: root.bounds)
+        search = view
+        view.onFinish = { [weak self] result in self?.finishSearch(result) }
+        root.addSubview(view)
+        updateSearch()
+        view.layoutSubtreeIfNeeded()
+        view.focus()
+    }
+
+    private func updateSearch() {
+        guard let search else { return }
+        search.update(SearchResult.items(dots: dots, current: currentSession, canvas: isWorkflow, brain: isBrain,
+                                         explorer: sidebar.explorerOpen, localhost: localhostOpen))
+    }
+
+    private func finishSearch(_ result: SearchResult.Destination?) {
+        guard let search else { return }
+        window?.makeFirstResponder(nil)
+        search.removeFromSuperview()
+        self.search = nil
+        if let view = previousResponder as? NSView, view.window === window, !view.isHiddenOrHasHiddenAncestor {
+            window?.makeFirstResponder(view)
+            if let range = previousRange, let text = window?.firstResponder as? NSTextView,
+               NSMaxRange(range) <= (text.textStorage?.length ?? 0) { text.setSelectedRange(range) }
+        } else if let session = currentSession { window?.makeFirstResponder(session.terminal) }
+        previousResponder = nil
+        previousRange = nil
+        guard let result else { return }
+        switch result {
+        case .session(let handle):
+            if let session = dots.flatMap(\.sessions).first(where: { $0.handle == handle }) { jump(to: session) }
+        case .newDot: newDot(nil)
+        case .claude: newSession(nil)
+        case .codex: newCodexSession(nil)
+        case .resumeClaude: resumeClaude(nil)
+        case .resumeCodex: resumeCodex(nil)
+        case .explorer: toggleExplorer(nil)
+        case .brain: toggleBrain(nil)
+        case .localhost: toggleLocalhost(nil)
+        case .canvas: toggleWorkflow(nil)
+        case .finder: revealInFinder(nil)
+        }
+    }
+
+    private func jump(to session: Session) {
+        guard let dot = dots.first(where: { $0.sessions.contains { $0 === session } }) else { return }
+        if isBrain { exitBrain() }
+        if let workflow {
+            workflow.focusSession(session)
+        } else {
+            select(session, in: dot, feedback: true)
+        }
+    }
+
+    @objc func nextPending(_ sender: Any?) {
+        let all = dots.flatMap(\.sessions)
+        let start = currentSession.flatMap { all.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        let ordered = all.dropFirst(start) + all.prefix(start)
+        if let next = ordered.first(where: { $0.activity == .attention }) ?? ordered.first(where: { $0.activity == .ready }) {
+            jump(to: next)
+        } else { toggleSearch(nil) }
+    }
+
     // MARK: - Ações (menu e lateral)
 
     @objc func newDot(_ sender: Any?) {
-        guard let url = FolderPicker.choose(startingAt: currentDot?.directory.deletingLastPathComponent()) else { return }
-        open(directory: url)
+        guard let project = FolderPicker.chooseProject(startingAt: currentDot?.directory.deletingLastPathComponent()) else { return }
+        open(directory: project.directory, tool: project.tool)
     }
 
     @objc func newSession(_ sender: Any?) { createSession(.claude) }
@@ -593,7 +715,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     }
 
     @objc func toggleExplorer(_ sender: Any?) {
-        explorerVisible.toggle()
+        guard !dots.isEmpty else { return }
+        let opening = !sidebar.explorerOpen
+        if opening, let width = window?.contentView?.bounds.width {
+            let space = width - SidebarView.width - FileExplorerView.width
+            if localhostOpen && space < LocalhostView.minWidth { closeLocalhost(animated: false) }
+            if currentDot?.previewURL != nil && space < PreviewView.minWidth { closePreview(nil) }
+        }
+        explorerVisible = opening
         Settings.explorerVisible = explorerVisible
         refresh()
         layoutPanels(animated: true)
@@ -604,28 +733,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     private func layoutPanels(animated: Bool) {
         guard let root = window?.contentView else { return }
         let w = root.bounds.width, h = root.bounds.height
-        let left = explorerVisible ? SidebarView.width + FileExplorerView.width : SidebarView.width
         let showPreview = currentDot?.previewURL != nil && !isBrain && !localhostOpen
-        let maxPreview = max(PreviewView.minWidth, w - left - Self.minTerminalWidth)
-        previewWidth = min(max(previewWidth, PreviewView.minWidth), maxPreview)
-        localhostWidth = min(max(localhostWidth, LocalhostView.minWidth), max(LocalhostView.minWidth, w - left - Self.minTerminalWidth))
+        let rightMinimum = showPreview ? PreviewView.minWidth : (localhostOpen ? LocalhostView.minWidth : 0)
+        let showExplorer = explorerVisible && !dots.isEmpty && w >= SidebarView.width + FileExplorerView.width + rightMinimum
+        let left = SidebarView.width + (showExplorer ? FileExplorerView.width : 0)
+        let available = w - left
+        // Encolher a janela não muda a largura escolhida pelo usuário.
+        let previewWidth = min(available, max(self.previewWidth, PreviewView.minWidth), max(PreviewView.minWidth, available - Self.minTerminalWidth))
+        let localhostWidth = min(available, max(self.localhostWidth, LocalhostView.minWidth), max(LocalhostView.minWidth, available - Self.minTerminalWidth))
+        sidebar.explorerOpen = showExplorer
         let pw = showPreview ? previewWidth : (localhostOpen ? localhostWidth : 0)
         let lFrame = NSRect(x: localhostOpen ? w - localhostWidth : w, y: 0, width: localhostWidth, height: h)
         if localhostOpen { localhost.isHidden = false }
 
-        let exFrame = NSRect(x: explorerVisible ? SidebarView.width : SidebarView.width - FileExplorerView.width,
+        let exFrame = NSRect(x: showExplorer ? SidebarView.width : SidebarView.width - FileExplorerView.width,
                              y: 0, width: FileExplorerView.width, height: h)
-        let cFrame = NSRect(x: left, y: 0, width: w - left - pw, height: h)
+        // Na janela estreita o painel cobre parte do conteúdo sem esmagar o terminal.
+        let contentWidth = min(w - SidebarView.width, max(Self.minTerminalWidth, available - pw))
+        let cFrame = NSRect(x: min(left, w - contentWidth), y: 0, width: contentWidth, height: h)
         let pFrame = NSRect(x: showPreview ? w - pw : w, y: 0, width: previewWidth, height: h)
-        if explorerVisible { explorer.isHidden = false }
+        if showExplorer { explorer.isHidden = false }
         if showPreview { preview.isHidden = false }
         let done = { [weak self] in
             guard let self else { return }
-            if !self.explorerVisible { self.explorer.isHidden = true }
+            if self.explorer.frame.maxX <= SidebarView.width { self.explorer.isHidden = true }
             if self.currentDot?.previewURL == nil || self.localhostOpen { self.preview.isHidden = true }
             if !self.localhostOpen { self.localhost.isHidden = true }
         }
-        if animated {
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.18
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -647,6 +782,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     /// ⌥⌘E no workflow: solta a sessão em foco e passa o teclado para o canvas (setas, Return, zoom).
     @objc func navigateCanvas(_ sender: Any?) {
+        guard !dots.isEmpty else { return }
+        if isBrain { exitBrain() }
         if !isWorkflow { enterWorkflow() }
         DispatchQueue.main.async { [weak self] in self?.workflow?.canvas.unfocusAll() }
     }
@@ -681,7 +818,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     }
 
 
-    /// "Pedir ao Claude para rodar o projeto": escreve o pedido na sessão atual assim que ela estiver livre.
+    /// Escreve o pedido na sessão atual assim que ela estiver livre.
     private func askToRunProject() {
         guard let s = currentSession else { NSSound.beep(); return }
         enqueueNotice("Rode o servidor de desenvolvimento deste projeto em segundo plano (sem travar esta conversa) e me diga em qual porta do localhost ele ficou.", to: s)
@@ -694,6 +831,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     func showPreview(_ url: URL) {
         if localhostOpen { closeLocalhost(animated: false) }
         guard let d = currentDot else { return }
+        if isBrain { exitBrain() }
         let wasOpen = d.previewURL != nil
         if !wasOpen { makeRoom(forRightPanel: previewWidth) }
         d.previewURL = url
@@ -725,6 +863,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     @objc func toggleWorkflow(_ sender: Any?) {
         if isBrain { exitBrain() }
+        guard !dots.isEmpty else { return }
         isWorkflow ? exitWorkflow() : enterWorkflow()
     }
 
@@ -772,6 +911,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         let w = WorkflowView(frame: content.bounds)
         w.autoresizingMask = [.width, .height]
         w.host = self
+        if let savedViewport, currentSession === expandedSession { w.initialViewport = savedViewport }
+        savedViewport = nil
+        expandedSession = nil
+        w.onPending = { [weak self] in self?.nextPending(nil) }
         content.addSubview(w, positioned: .below, relativeTo: hud)
         workflow = w
         sessionBar.isHidden = true
@@ -786,6 +929,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     private func exitWorkflow() {
         guard let w = workflow else { return }
+        savedViewport = dots.isEmpty ? nil : w.viewport
+        expandedSession = currentSession
         w.detachAll()
         w.removeFromSuperview()
         workflow = nil
@@ -973,6 +1118,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         onClose?()
     }
 
+    func windowDidResize(_ notification: Notification) {
+        if started { layoutPanels(animated: false) }
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         if let s = currentSession, s.needsAttention {
             s.needsAttention = false
@@ -990,12 +1139,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 }
 
 enum FolderPicker {
-    static func choose(startingAt dir: URL?) -> URL? {
+    static func chooseProject(startingAt dir: URL?) -> SessionLocation? {
+        let tools = SessionTool.allCases
+        let picker = NSPopUpButton(frame: .zero)
+        picker.addItems(withTitles: tools.map { "Iniciar com " + $0.name })
+        picker.setAccessibilityLabel("Ferramenta para novos projetos")
+        picker.sizeToFit()
+        guard let url = choose(startingAt: dir, accessory: picker) else { return nil }
+        return SessionLocation(directory: url, tool: tools[picker.indexOfSelectedItem])
+    }
+
+    static func choose(startingAt dir: URL?, accessory: NSView? = nil) -> URL? {
         let panel = NSOpenPanel()
+        panel.accessoryView = accessory
+        panel.isAccessoryViewDisclosed = true
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.prompt = "Criar dot"
+        panel.prompt = "Abrir projeto"
         panel.message = "Escolha a pasta do projeto"
         panel.directoryURL = dir ?? Settings.lastDirectory ?? Settings.defaultDirectory
         return panel.runModal() == .OK ? panel.url : nil

@@ -3,7 +3,7 @@ import AppKit
 /// Barra no topo do terminal: nome do dot, uma pílula por sessão (número, nome, ×) e "+".
 /// Ocupa a faixa onde ficaria a barra de título; o espaço vazio arrasta a janela.
 final class SessionBarView: NSView {
-    static let height: CGFloat = 40
+    static let height: CGFloat = 44
 
     var onSelect: ((Session) -> Void)?
     var onClose: ((Session) -> Void)?
@@ -12,6 +12,7 @@ final class SessionBarView: NSView {
 
     private let dotLabel = NSTextField(labelWithString: "")
     private let tabScroll = NSScrollView()
+    private let edgeFade = CAGradientLayer()
     private let tabs = FlippedView()
     private weak var activeSession: Session?
     private var revealActive = false
@@ -30,6 +31,14 @@ final class SessionBarView: NSView {
         dotLabel.lineBreakMode = .byTruncatingTail
         addSubview(dotLabel)
         tabScroll.drawsBackground = false
+        tabScroll.automaticallyAdjustsContentInsets = false
+        tabScroll.wantsLayer = true
+        edgeFade.startPoint = CGPoint(x: 0, y: 0.5)
+        edgeFade.endPoint = CGPoint(x: 1, y: 0.5)
+        tabScroll.layer?.mask = edgeFade
+        tabScroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(updateEdges),
+                                               name: NSView.boundsDidChangeNotification, object: tabScroll.contentView)
         tabScroll.documentView = tabs
         addSubview(tabScroll)
         addButton.action = { [weak self] in
@@ -43,6 +52,19 @@ final class SessionBarView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    @objc private func updateEdges() {
+        let visible = tabScroll.contentView.bounds
+        guard visible.width > 0 else { return }
+        let fade = min(0.5, 18 / visible.width)
+        let solid = NSColor.black.cgColor, clear = NSColor.clear.cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edgeFade.frame = tabScroll.bounds
+        edgeFade.colors = [visible.minX > 0 ? clear : solid, solid, solid, visible.maxX < tabs.bounds.width - 4 ? clear : solid]
+        edgeFade.locations = [0, NSNumber(value: Double(fade)), NSNumber(value: Double(1 - fade)), 1]
+        CATransaction.commit()
+    }
+
     func titleChanged(_ session: Session) {
         guard !isHidden, let index = pills.firstIndex(where: { $0.session === session }) else { return }
         pills[index].update(session: session, number: index + 1, active: session === activeSession)
@@ -51,6 +73,7 @@ final class SessionBarView: NSView {
 
     func reload(dot: Dot?) {
         dotLabel.stringValue = dot?.name ?? ""
+        dotLabel.toolTip = dot?.directory.path
         if activeSession !== dot?.current {
             activeSession = dot?.current
             revealActive = true
@@ -72,27 +95,30 @@ final class SessionBarView: NSView {
 
     override func layout() {
         super.layout()
-        let h: CGFloat = 28, y = (bounds.height - h) / 2 + 2
+        let h: CGFloat = 30, y = (bounds.height - h) / 2
         dotLabel.sizeToFit()
-        let labelW = min(dotLabel.frame.width, 180, max(0, bounds.width - 218))
+        let labelW = min(dotLabel.frame.width, 180, max(0, bounds.width - 296))
         dotLabel.frame = NSRect(x: 14, y: y + (h - dotLabel.frame.height) / 2, width: labelW, height: dotLabel.frame.height)
         let start = dotLabel.frame.maxX + 12
         canvasButton.frame = NSRect(x: bounds.width - h - 10, y: y, width: h, height: h)
         let available = max(0, canvasButton.frame.minX - start - 44)
         let count = CGFloat(max(pills.count, 1))
-        let limit = max(96, floor((available + 4) / count) - 4)
+        let limit = max(144, floor((available + 4) / count) - 4)
+        let tabHeight: CGFloat = limit < 216 ? 38 : h
         var x: CGFloat = 0
         for p in pills {
-            let width = min(p.naturalWidth, limit)
-            p.frame = NSRect(x: x, y: 0, width: width, height: h)
+            let width = min(max(144, p.naturalWidth), limit)
+            p.frame = NSRect(x: x, y: 0, width: width, height: tabHeight)
             x += width + 4
         }
-        tabs.frame.size = NSSize(width: x, height: h)
-        tabScroll.frame = NSRect(x: start, y: y, width: min(x, available), height: h)
-        if revealActive, let pill = pills.first(where: { $0.session === activeSession }) {
-            tabs.scrollToVisible(pill.frame)
+        let resized = tabScroll.frame.width != min(x, available)
+        tabs.frame.size = NSSize(width: x, height: tabHeight)
+        tabScroll.frame = NSRect(x: start, y: (bounds.height - tabHeight) / 2, width: min(x, available), height: tabHeight)
+        if revealActive || resized, let pill = pills.first(where: { $0.session === activeSession }) {
+            tabs.scrollToVisible(pill.frame.insetBy(dx: -min(16, max(0, (available - pill.frame.width) / 2)), dy: 0))
             revealActive = false
         }
+        updateEdges()
         addButton.frame = NSRect(x: tabScroll.frame.maxX + 2, y: y, width: h, height: h)
     }
 }
@@ -122,7 +148,7 @@ final class SessionPill: HoverView {
         close.action = { [weak self] in if let s = self?.session { self?.onClose?(s) } }
         addSubview(close)
         attention.backgroundColor = Theme.caret.cgColor
-        attention.cornerRadius = Radius.chip
+        attention.cornerRadius = Radius.pill(7)
         layer?.addSublayer(attention)
     }
 
@@ -130,7 +156,7 @@ final class SessionPill: HoverView {
 
     var naturalWidth: CGFloat {
         number.sizeToFit(); title.sizeToFit()
-        return 10 + number.frame.width + 6 + tool.frame.width + 6 + min(title.frame.width, 140) + 6 + 20 + 4
+        return 10 + number.frame.width + 6 + tool.frame.width + 6 + min(title.frame.width, 184) + 30 + 13
     }
 
     func update(session: Session, number n: Int, active: Bool) {
@@ -141,17 +167,23 @@ final class SessionPill: HoverView {
         tool.textColor = session.tool.color
         tool.sizeToFit()
         title.stringValue = session.taskTitle ?? session.handle
-        toolTip = [session.tool.name, session.handle, session.taskTitle].compactMap { $0 }.joined(separator: " · ")
+        toolTip = [session.tool.name, session.handle, session.taskTitle, session.activity.label]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         setAccessibilityLabel(toolTip)
-        attention.isHidden = !session.needsAttention || active
+        switch session.activity {
+        case .attention: attention.backgroundColor = SessionCard.attentionRed.cgColor
+        case .ready: attention.backgroundColor = Theme.ready.cgColor
+        case .working: attention.backgroundColor = Theme.accent(for: session.directory.lastPathComponent).cgColor
+        case .idle: attention.backgroundColor = (session.needsAttention ? Theme.caret : session.tool.color).cgColor
+        }
         refreshHighlight()
         needsLayout = true
     }
 
     override func refreshHighlight() {
         highlight.backgroundColor = NSColor(white: 1, alpha: active ? 0.11 : (hovering ? 0.05 : 0)).cgColor
-        number.textColor = NSColor(white: 1, alpha: active ? 0.5 : 0.3)
-        title.textColor = NSColor(white: 1, alpha: active ? 0.92 : (hovering ? 0.75 : 0.55))
+        number.textColor = Theme.textSecondary
+        title.textColor = active || hovering ? Theme.textPrimary : Theme.textSecondary
         close.isHidden = !(active || hovering)
     }
 
@@ -159,15 +191,22 @@ final class SessionPill: HoverView {
         super.layout()
         number.sizeToFit()
         let h = bounds.height
-        number.frame = NSRect(x: 10, y: (h - number.frame.height) / 2, width: number.frame.width, height: number.frame.height)
-        close.frame = NSRect(x: bounds.width - 24, y: (h - 20) / 2, width: 20, height: 20)
-        title.sizeToFit()
-        number.isHidden = bounds.width < 111
-        tool.frame.origin = NSPoint(x: number.isHidden ? 7 : number.frame.maxX + 6, y: (h - tool.frame.height) / 2)
-        let tx = tool.frame.maxX + 6
-        title.frame = NSRect(x: tx, y: (h - title.frame.height) / 2, width: max(0, close.frame.minX - 4 - tx), height: title.frame.height)
+        let stacked = h >= 36
+        let baseline = stacked ? h - 11 : h / 2
+        var x: CGFloat = 10
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        attention.frame = NSRect(x: bounds.width - 17, y: (h - 6) / 2, width: 6, height: 6)
+        attention.isHidden = session?.activity == .idle && session?.needsAttention != true
+        attention.frame = NSRect(x: x, y: baseline - 3.5, width: 7, height: 7)
+        if !attention.isHidden { x += 12 }
+        number.isHidden = bounds.width < (stacked ? 125 : 206)
+        number.frame.origin = NSPoint(x: x, y: baseline - number.frame.height / 2)
+        if !number.isHidden { x = number.frame.maxX + 6 }
+        tool.frame.origin = NSPoint(x: x, y: baseline - tool.frame.height / 2)
+        close.frame = NSRect(x: bounds.width - 26, y: (h - 22) / 2, width: 22, height: 22)
+        title.sizeToFit()
+        let titleX: CGFloat = stacked ? 10 : tool.frame.maxX + 6
+        title.frame = NSRect(x: titleX, y: (stacked ? 11 : h / 2) - title.frame.height / 2,
+                             width: max(0, close.frame.minX - 4 - titleX), height: title.frame.height)
         CATransaction.commit()
     }
 
@@ -196,6 +235,7 @@ final class SwitchHUD: NSView {
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
     private var hideWork: DispatchWorkItem?
+    private var generation = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -208,19 +248,19 @@ final class SwitchHUD: NSView {
         blur.layer?.cornerCurve = .continuous
         blur.layer?.masksToBounds = true
         addSubview(blur)
-        badge.cornerRadius = Radius.pill(18)
+        badge.cornerRadius = Radius.tile
         badge.cornerCurve = .continuous
         blur.layer?.addSublayer(badge)
-        letter.font = NSFont.systemFont(ofSize: 18, weight: .bold)
+        letter.font = NSFont.systemFont(ofSize: 14, weight: .bold)
         letter.textColor = NSColor(white: 0.08, alpha: 1)
         letter.alignment = .center
         title.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         title.textColor = NSColor(white: 1, alpha: 0.95)
-        title.alignment = .center
+        title.alignment = .left
         title.lineBreakMode = .byTruncatingTail
         subtitle.font = NSFont.systemFont(ofSize: 12)
         subtitle.textColor = Theme.textSecondary
-        subtitle.alignment = .center
+        subtitle.alignment = .left
         subtitle.lineBreakMode = .byTruncatingTail
         for v in [letter, title, subtitle] { blur.addSubview(v) }
         alphaValue = 0
@@ -244,6 +284,8 @@ final class SwitchHUD: NSView {
         subtitle.attributedStringValue = detail
         layoutBox()
         hideWork?.cancel()
+        generation += 1
+        let current = generation
         isHidden = false
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.1
@@ -253,7 +295,7 @@ final class SwitchHUD: NSView {
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.25
                 self?.animator().alphaValue = 0
-            }, completionHandler: { self?.isHidden = true })
+            }, completionHandler: { if self?.generation == current { self?.isHidden = true } })
         }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: work)
@@ -261,16 +303,15 @@ final class SwitchHUD: NSView {
 
     private func layoutBox() {
         title.sizeToFit(); subtitle.sizeToFit()
-        let w = min(max(200, max(title.frame.width, subtitle.frame.width) + 48), bounds.width - 40)
-        let h: CGFloat = 132
-        blur.frame = NSRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+        let w = min(max(200, max(title.frame.width, subtitle.frame.width) + 76), bounds.width - 40)
+        let h: CGFloat = 60
+        blur.frame = NSRect(x: (bounds.width - w) / 2, y: bounds.height - SessionBarView.height - h - 12, width: w, height: h)
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        // A vista de desfoque não é "flipped": y cresce para cima.
-        badge.frame = NSRect(x: w / 2 - 20, y: h - 20 - 40, width: 40, height: 40)
+        badge.frame = NSRect(x: 12, y: 12, width: 36, height: 36)
         CATransaction.commit()
         letter.sizeToFit()
-        letter.frame = NSRect(x: w / 2 - 20, y: h - 20 - 40 + (40 - letter.frame.height) / 2, width: 40, height: letter.frame.height)
-        title.frame = NSRect(x: 16, y: 38, width: w - 32, height: 20)
-        subtitle.frame = NSRect(x: 16, y: 18, width: w - 32, height: 16)
+        letter.frame = NSRect(x: 12, y: (h - letter.frame.height) / 2, width: 36, height: letter.frame.height)
+        title.frame = NSRect(x: 58, y: 31, width: w - 72, height: 20)
+        subtitle.frame = NSRect(x: 58, y: 11, width: w - 72, height: 16)
     }
 }

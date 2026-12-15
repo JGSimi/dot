@@ -18,6 +18,11 @@ final class SidebarView: NSView {
 
     private let lights = TrafficLightsView()
     private var items: [DotItemView] = []
+    private let searchButton = IconButton(symbol: "magnifyingglass", label: "Buscar sessões e ações", shortcut: "⌘K")
+    private let rail = NSScrollView()
+    private let projects = FlippedView()
+    private weak var selectedDot: Dot?
+    private var revealSelection = false
     private let addButton = IconButton(symbol: "plus", label: "Novo dot", shortcut: "⌘N")
     private let finderButton = IconButton(symbol: "folder", label: "Arquivos", shortcut: "⌘B")
     private let brainButton = IconButton(symbol: "brain", label: "Brain", shortcut: "⌘J")
@@ -33,6 +38,7 @@ final class SidebarView: NSView {
     var commandHeld = false {
         didSet {
             guard oldValue != commandHeld else { return }
+            items.first(where: { $0.isCurrent })?.setShowNumbers(commandHeld)
             publishTags()
         }
     }
@@ -46,13 +52,21 @@ final class SidebarView: NSView {
         layer?.backgroundColor = Theme.sidebar.cgColor
 
         addSubview(lights)
+        searchButton.action = { [weak self] in self?.controller?.toggleSearch(nil) }
+        rail.drawsBackground = false
+        rail.automaticallyAdjustsContentInsets = false
+        rail.documentView = projects
+        rail.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(publishTags),
+                                               name: NSView.boundsDidChangeNotification, object: rail.contentView)
+        addSubview(rail)
         addButton.action = { [weak self] in self?.controller?.newDot(nil) }
         finderButton.action = { [weak self] in self?.controller?.toggleExplorer(nil) }
         brainButton.action = { [weak self] in self?.controller?.toggleBrain(nil) }
         localhostButton.action = { [weak self] in self?.controller?.toggleLocalhost(nil) }
-        for b in [addButton, finderButton, brainButton, localhostButton] {
+        for b in [searchButton, addButton, finderButton, brainButton, localhostButton] {
             b.onHover = { [weak self] view, inside in self?.setHovered(view, inside) }
-            addSubview(b)
+            (b === addButton ? projects : self).addSubview(b)
         }
         usageObserver = NotificationCenter.default.addObserver(forName: UsageMonitor.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.reloadUsage()
@@ -68,7 +82,7 @@ final class SidebarView: NSView {
             let t = UsageTile()
             t.onHover = { [weak self] view, inside in self?.setHovered(view, inside) }
             t.onClick = { [weak self] tile in self?.usagePopover.toggle(from: tile) }
-            addSubview(t)
+            projects.addSubview(t)
             usageTiles.append(t)
         }
         for (t, r) in zip(usageTiles, reports) { t.update(r) }
@@ -79,6 +93,11 @@ final class SidebarView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func reload(dots: [Dot], current: Dot?) {
+        if selectedDot !== current {
+            selectedDot = current
+            revealSelection = true
+        }
+        finderButton.isHidden = dots.isEmpty
         while items.count > dots.count { items.removeLast().removeFromSuperview() }
         while items.count < dots.count {
             let v = DotItemView()
@@ -89,11 +108,11 @@ final class SidebarView: NSView {
             }
             v.onSelectSession = { [weak self] d, s in self?.controller?.select(s, in: d, feedback: true) }
             v.onHover = { [weak self] view, inside in self?.setHovered(view, inside) }
-            addSubview(v)
+            projects.addSubview(v)
             items.append(v)
         }
         for (i, (item, d)) in zip(items, dots).enumerated() {
-            item.update(dot: d, index: i + 1, selected: d === current, showNumbers: false)
+            item.update(dot: d, index: i + 1, selected: d === current, showNumbers: commandHeld && d === current)
         }
         needsLayout = true
         layoutSubtreeIfNeeded()
@@ -108,27 +127,31 @@ final class SidebarView: NSView {
     }
 
     private func tag(for view: NSView) -> NameTag? {
+        guard !view.isHiddenOrHasHiddenAncestor, view.window === window else { return nil }
+        let anchor = view.convert(view.bounds, to: self)
+        if view.superview === projects && !rail.frame.contains(NSPoint(x: anchor.midX, y: anchor.midY)) { return nil }
         if let item = view as? DotItemView, let d = item.dot {
             let n = d.sessions.count
             let title = n > 1 ? "\(d.name) · \(n) sessões" : d.name
-            return NameTag(anchor: item.frame, title: title, shortcut: item.index <= 9 ? "⌃\(item.index)" : nil)
+            return NameTag(anchor: anchor, title: title, shortcut: item.index <= 9 ? "⌃\(item.index)" : nil)
         }
         if let u = view as? UsageTile {
             let (title, detail) = u.tagText
-            return NameTag(anchor: u.frame, title: title, shortcut: detail)
+            return NameTag(anchor: anchor, title: title, shortcut: detail)
         }
         if let b = view as? IconButton {
-            return NameTag(anchor: b.frame, title: b.label, shortcut: b.shortcut)
+            return NameTag(anchor: anchor, title: b.label, shortcut: b.shortcut)
         }
         return nil
     }
 
-    private func publishTags() {
+    @objc private func publishTags() {
         var tags: [NameTag] = []
         if commandHeld {
             // Segurando ⌘ ou ⌃: o nome e o atalho de tudo na lateral, dots e botões.
-            tags = (items + [addButton] + usageTiles + [localhostButton, brainButton, finderButton]).compactMap { tag(for: $0) }
-        } else if let h = hovered, h.superview === self, let t = tag(for: h) {
+            let views: [NSView] = [searchButton] + items + [addButton] + usageTiles + [localhostButton, brainButton, finderButton]
+            tags = views.compactMap { tag(for: $0) }
+        } else if let h = hovered, h.isDescendant(of: self), let t = tag(for: h) {
             tags = [t]
         }
         onTagsChanged?(tags)
@@ -139,23 +162,32 @@ final class SidebarView: NSView {
         let w = bounds.width
         lights.frame = NSRect(x: (w - TrafficLightsView.size.width) / 2, y: 16,
                               width: TrafficLightsView.size.width, height: TrafficLightsView.size.height)
-        var y = lights.frame.maxY + 20
+        let side = DotItemView.side, step = side + 6
+        let x = (w - side) / 2
+        searchButton.frame = NSRect(x: x, y: lights.frame.maxY + 12, width: side, height: side)
+        finderButton.frame = NSRect(x: x, y: bounds.height - side - 12, width: side, height: side)
+        brainButton.frame = finderButton.frame.offsetBy(dx: 0, dy: finderButton.isHidden ? 0 : -step)
+        localhostButton.frame = brainButton.frame.offsetBy(dx: 0, dy: -step)
+        let top = searchButton.frame.maxY + 8
+        rail.frame = NSRect(x: 0, y: top, width: w, height: max(0, localhostButton.frame.minY - top - 8))
+        var y: CGFloat = 0
         for item in items {
-            item.frame = NSRect(x: (w - DotItemView.side) / 2, y: y, width: DotItemView.side, height: DotItemView.side)
-            y += DotItemView.side + 6
+            item.frame = NSRect(x: x, y: y, width: side, height: side)
+            y += step
         }
-        addButton.frame = NSRect(x: (w - DotItemView.side) / 2, y: y, width: DotItemView.side, height: DotItemView.side)
-        finderButton.frame = NSRect(x: (w - DotItemView.side) / 2, y: bounds.height - DotItemView.side - 12,
-                                    width: DotItemView.side, height: DotItemView.side)
-        brainButton.frame = finderButton.frame.offsetBy(dx: 0, dy: -(DotItemView.side + 6))
-        localhostButton.frame = brainButton.frame.offsetBy(dx: 0, dy: -(DotItemView.side + 6))
-        // Uso do plano logo acima, com um respiro que separa os anéis dos botões.
-        var uy = localhostButton.frame.minY - 10
-        for t in usageTiles.reversed() {
-            uy -= DotItemView.side
-            t.frame = NSRect(x: (w - DotItemView.side) / 2, y: uy, width: DotItemView.side, height: DotItemView.side)
-            uy -= 4
+        addButton.frame = NSRect(x: x, y: y, width: side, height: side)
+        y = max(addButton.frame.maxY + 12, rail.contentSize.height - CGFloat(usageTiles.count) * step + 6)
+        for tile in usageTiles {
+            tile.frame = NSRect(x: x, y: y, width: side, height: side)
+            y += step
         }
+        let last = usageTiles.last?.frame.maxY ?? addButton.frame.maxY
+        projects.frame.size = NSSize(width: w, height: max(last, rail.contentSize.height))
+        if revealSelection, let item = items.first(where: { $0.isCurrent }), rail.frame.height >= side {
+            projects.scrollToVisible(item.frame)
+            revealSelection = false
+        }
+        publishTags()
     }
 }
 
@@ -396,14 +428,17 @@ final class DotItemView: HoverView {
         for (i, c) in cells.enumerated() {
             let s = dot.sessions[i]
             let isCur = s === dot.current
-            c.backgroundColor = (s.needsAttention ? Theme.caret : accent).cgColor
-            c.opacity = isCur ? (selected ? 1 : 0.8) : 0.35
+            let pending = s.activity == .attention
+            c.backgroundColor = (pending ? SessionCard.attentionRed : s.needsAttention ? Theme.caret : accent).cgColor
+            c.opacity = pending || s.needsAttention ? 1 : isCur ? (selected ? 1 : 0.8) : 0.35
             numbers[i].string = "\(i + 1)"
         }
         setShowNumbers(showNumbers)
 
         // Com grade, o ponto de atenção já aparece na célula; sem grade, no canto.
-        attention.isHidden = multi || !dot.needsAttention
+        let pending = dot.sessions.contains { $0.activity == .attention }
+        attention.backgroundColor = (pending ? SessionCard.attentionRed : Theme.caret).cgColor
+        attention.isHidden = multi || (!pending && !dot.needsAttention)
         setAccessibilityLabel(n > 1 ? "\(dot.name), \(n) sessões" : dot.name)
         refreshHighlight()
         needsLayout = true
@@ -427,7 +462,7 @@ final class DotItemView: HoverView {
     private func gridFrames(count n: Int, in area: NSRect) -> [NSRect] {
         let cols = n <= 4 ? 2 : 3
         let rows = Int(ceil(Double(n) / Double(cols)))
-        let gap: CGFloat = 1.5
+        let gap: CGFloat = min(1.5, area.height / CGFloat(max(rows, 1)) / 3)
         let h = (area.height - gap * CGFloat(rows - 1)) / CGFloat(rows)
         var frames: [NSRect] = []
         for r in 0..<rows {
@@ -530,6 +565,8 @@ final class IconButton: HoverView {
         highlight.backgroundColor = NSColor(white: 1, alpha: isOn ? 0.14 : (hovering ? 0.07 : 0)).cgColor
         icon.contentTintColor = (hovering || isOn) ? Theme.textPrimary : Theme.icon
     }
+
+    override func accessibilityPerformPress() -> Bool { action?(); return true }
 
     override func layout() {
         super.layout()
