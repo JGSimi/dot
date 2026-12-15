@@ -146,6 +146,14 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
     var onResize: ((CGFloat) -> Void)?
     /// Pede à sessão atual para subir o projeto.
     var onAskToRun: (() -> Void)?
+    var tool: SessionTool? {
+        didSet {
+            guard tool != oldValue else { return }
+            askButton.title = "Pedir ao \(tool?.name ?? "assistente") para iniciar o projeto"
+            askButton.isHidden = tool == nil || !scanned || onAskToRun == nil
+            needsLayout = true
+        }
+    }
     /// Projetos abertos, para dizer de qual dot é cada servidor.
     var projects: [(name: String, directory: URL)] = [] { didSet { if oldValue.map(\.directory) != projects.map(\.directory) { rebuildList() } } }
     var currentDirectory: URL? { didSet { if oldValue != currentDirectory { rebuildList() } } }
@@ -164,7 +172,7 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
     private let empty = FlippedView()
     private let emptyTitle = NSTextField(labelWithString: "")
     private let emptyText = NSTextField(wrappingLabelWithString: "")
-    private let askButton = TextButton(symbol: "play.fill", title: "Pedir ao Claude para rodar o projeto")
+    private let askButton = TextButton(symbol: "play.fill", title: "Iniciar projeto")
 
     private var web: WKWebView?
     private let failure = FlippedView()
@@ -316,8 +324,8 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
             askButton.isHidden = true
         } else {
             emptyTitle.stringValue = "Nenhum servidor rodando agora"
-            emptyText.stringValue = "Quando um projeto estiver rodando (npm run dev, por exemplo), ele aparece aqui sozinho. Clique nele para ver a página ao lado do terminal."
-            askButton.isHidden = onAskToRun == nil
+            emptyText.stringValue = "Quando o servidor iniciar, a página vai aparecer aqui. Clique nela para abrir ao lado da sessão."
+            askButton.isHidden = onAskToRun == nil || tool == nil
         }
         empty.isHidden = !servers.isEmpty || !(web?.isHidden ?? true)
         needsLayout = true
@@ -413,7 +421,7 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
     private func showFailure(_ error: Error) {
         if (error as NSError).code == NSURLErrorCancelled { return }
         let where_ = current.map(Self.display) ?? "o endereço"
-        failureText.stringValue = "\(where_) não respondeu. O servidor pode ter parado: peça ao Claude para subir de novo ou escolha outro servidor."
+        failureText.stringValue = "\(where_) não respondeu. Tente de novo ou escolha outro servidor."
         failure.isHidden = false
         needsLayout = true
     }

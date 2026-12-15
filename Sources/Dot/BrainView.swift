@@ -16,6 +16,7 @@ final class BrainView: NSView, NSSearchFieldDelegate {
     private let legend = BrainLegend()
     private var watcher: FileTree?
     private var editorOpen = false
+    private var initialFit = true
     static let editorWidth: CGFloat = 440
 
     override init(frame: NSRect) {
@@ -77,20 +78,29 @@ final class BrainView: NSView, NSSearchFieldDelegate {
 
     override func layout() {
         super.layout()
-        let ew = editorOpen ? min(Self.editorWidth, bounds.width * 0.55) : 0
-        graph.frame = NSRect(x: 0, y: 0, width: bounds.width - ew, height: bounds.height)
+        let fullEditor = editorOpen && bounds.width < 780
+        let ew = fullEditor ? bounds.width : (editorOpen ? Self.editorWidth : 0)
+        let gw = fullEditor ? bounds.width : bounds.width - ew
+        graph.frame = NSRect(x: 0, y: 0, width: gw, height: bounds.height)
+        graph.isHidden = fullEditor
         editor.frame = NSRect(x: bounds.width - ew, y: 0, width: ew, height: bounds.height)
         editor.isHidden = !editorOpen
+        toolbar.isHidden = fullEditor
+        legend.isHidden = fullEditor || gw < 550 || bounds.height < legend.frame.height + 88
 
-        let gw = graph.frame.width
-        let items: [NSView] = toolbar.subviews
+        createButton.sizeToFit()
+        let searchWidth = min(190, max(72, gw - createButton.frame.width - 114))
         var x: CGFloat = 8
-        search.frame = NSRect(x: x, y: 7, width: 190, height: 22); x += 198
-        createButton.sizeToFit(); createButton.frame = NSRect(x: x, y: 4, width: createButton.frame.width, height: 28); x += createButton.frame.width + 4
-        for v in items where v is HeaderButton { v.frame = NSRect(x: x, y: 4, width: 28, height: 28); x += 30 }
-        toolbar.frame = NSRect(x: gw - (x + 6) - 14, y: bounds.height - 36 - 12, width: x + 6, height: 36)
+        search.frame = NSRect(x: x, y: 7, width: searchWidth, height: 22); x += searchWidth + 8
+        createButton.frame = NSRect(x: x, y: 5, width: createButton.frame.width, height: 26); x += createButton.frame.width + 4
+        for v in toolbar.subviews where v is HeaderButton { v.frame = NSRect(x: x, y: 5, width: 26, height: 26); x += 28 }
+        toolbar.frame = NSRect(x: gw - (x + 6) - 14, y: bounds.height - 48, width: x + 6, height: 36)
         legend.frame.origin = NSPoint(x: 14, y: 14)
-        graph.insets = NSEdgeInsets(top: 64, left: legend.frame.maxX + 16, bottom: 24, right: 24)
+        graph.insets = NSEdgeInsets(top: 64, left: legend.isHidden ? 24 : legend.frame.maxX + 16, bottom: 54, right: 24)
+        if initialFit && gw > 100 {
+            initialFit = false
+            graph.fit(animated: false)
+        }
     }
 
     // MARK: - Dados
@@ -642,8 +652,10 @@ final class BrainGraphView: NSView {
         if edges.isEmpty && nodes.count <= zones.count + 2 && filter.isEmpty {
             let hint = NSAttributedString(string: "As sessões gravam aqui o que aprendem e decidem. Para escrever uma nota, use Criar nota.",
                                           attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor(white: 1, alpha: 0.6)])
-            let s = hint.size()
-            hint.draw(at: NSPoint(x: insets.left + (bounds.width - insets.left - insets.right - s.width) / 2, y: bounds.maxY - 48))
+            let w = bounds.width - insets.left - insets.right
+            let message = hint.size().width <= w ? hint : NSAttributedString(
+                string: "Use Criar nota para começar.", attributes: hint.attributes(at: 0, effectiveRange: nil))
+            message.draw(at: NSPoint(x: insets.left + (w - message.size().width) / 2, y: bounds.maxY - 48))
         }
     }
 
@@ -1038,13 +1050,20 @@ final class BrainEditor: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         chip.frame = CGRect(x: pad, y: 21, width: 10, height: 10)
         CATransaction.commit()
+        folderLabel.lineBreakMode = .byTruncatingMiddle
+        folderLabel.toolTip = folderLabel.stringValue
         folderLabel.sizeToFit()
         folderLabel.frame.origin = NSPoint(x: pad + 16, y: 26 - folderLabel.frame.height / 2)
         closeButton.frame = NSRect(x: w - pad - 22, y: 14, width: 24, height: 24)
         mentionButton.sizeToFit()
         mentionButton.frame = NSRect(x: closeButton.frame.minX - 6 - mentionButton.frame.width, y: 13, width: mentionButton.frame.width, height: 26)
         status.sizeToFit()
+        let room = max(0, mentionButton.frame.minX - 10 - folderLabel.frame.minX)
+        status.lineBreakMode = .byTruncatingTail
+        status.toolTip = status.stringValue
+        status.frame.size.width = min(status.frame.width, room)
         status.frame.origin = NSPoint(x: mentionButton.frame.minX - 10 - status.frame.width, y: 26 - status.frame.height / 2)
+        folderLabel.frame.size.width = max(0, min(folderLabel.frame.width, status.frame.minX - folderLabel.frame.minX - 8))
         titleField.frame = NSRect(x: pad - 2, y: 48, width: w - pad * 2 + 4, height: 30)
         let linksH = linksRow.height(forWidth: w - pad * 2)
         let bottom = linksH > 0 ? linksH + 44 : 16
@@ -1259,6 +1278,7 @@ final class LinkPillsView: NSView {
 final class TextButton: HoverView {
     var action: (() -> Void)?
     var filled = false { didSet { refreshHighlight() } }
+    var tint: NSColor? { didSet { refreshHighlight() } }
     /// Ação principal da tela: cor de destaque.
     var primary = false { didSet { refreshHighlight() } }
     var title: String {
@@ -1314,9 +1334,17 @@ final class TextButton: HoverView {
             icon.contentTintColor = NSColor(white: 0.08, alpha: 1)
             return
         }
+        if let tint {
+            highlight.backgroundColor = Theme.tag.cgColor
+            label.textColor = hovering ? Theme.textPrimary : tint
+            icon.contentTintColor = tint
+            return
+        }
         let base: CGFloat = filled ? 0.07 : 0.1
         highlight.backgroundColor = NSColor(white: 1, alpha: hovering ? base + 0.08 : base).cgColor
     }
+
+    override func accessibilityPerformPress() -> Bool { action?(); return true }
 
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }

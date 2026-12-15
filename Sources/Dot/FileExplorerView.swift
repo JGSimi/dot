@@ -9,7 +9,8 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     private let outline = NSOutlineView()
     private(set) var tree: FileTree?
 
-    /// Manda "@caminho " para o prompt do claude da sessão atual.
+    var tool: SessionTool = .claude
+    /// Manda "@caminho " para o prompt da sessão atual.
     var onMention: ((String) -> Void)?
     /// Abre o arquivo na pré-visualização ao lado da sessão.
     var onPreview: ((URL) -> Void)?
@@ -169,7 +170,7 @@ extension FileExplorerView: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         guard let node = clickedNode else { return }
-        menu.addItem(ClosureMenuItem("Mencionar no Claude") { [weak self] in self?.mention(node) })
+        menu.addItem(ClosureMenuItem("Mencionar no \(tool.name)") { [weak self] in self?.mention(node) })
         if !node.isDirectory {
             menu.addItem(ClosureMenuItem("Visualizar") { [weak self] in self?.onPreview?(node.url) })
             menu.addItem(ClosureMenuItem("Abrir no app padrão") { NSWorkspace.shared.open(node.url) })

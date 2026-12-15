@@ -70,6 +70,10 @@ enum MainMenu {
 
         // ⌘1…9 e ⌃1…9 são tratados pelo monitor de teclado da janela; aqui ficam para aparecer no menu.
         let sessions = NSMenu(title: "Sessões")
+        sessions.addItem(withTitle: "Buscar sessões e ações…", action: #selector(MainWindowController.toggleSearch(_:)), keyEquivalent: "k")
+        sessions.addItem(withTitle: "Ir para a próxima sessão pendente", action: #selector(MainWindowController.nextPending(_:)), keyEquivalent: "k")
+            .keyEquivalentModifierMask = [.command, .shift]
+        sessions.addItem(.separator())
         sessions.addItem(withTitle: "Próxima sessão", action: #selector(MainWindowController.nextSession(_:)), keyEquivalent: "]")
             .keyEquivalentModifierMask = [.command, .shift]
         sessions.addItem(withTitle: "Sessão anterior", action: #selector(MainWindowController.previousSession(_:)), keyEquivalent: "[")

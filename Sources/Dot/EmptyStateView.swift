@@ -1,13 +1,16 @@
 import AppKit
 
-/// Nenhum dot aberto: diz o que fazer e oferece o botão que resolve.
+/// Sem projeto aberto. A pasta recente pode ser reaberta com qualquer ferramenta.
 final class EmptyStateView: NSView {
     var onOpen: (() -> Void)?
-    var onOpenRecent: ((URL) -> Void)?
-    private let title = NSTextField(labelWithString: "Nenhum projeto aberto")
-    private let text = NSTextField(wrappingLabelWithString: "Escolha a pasta de um projeto para trabalhar com Claude ou Codex. Cada pasta vira um dot na lateral.")
-    private let openButton = TextButton(symbol: "folder.badge.plus", title: "Abrir projeto")
-    private var recentButton: TextButton?
+    var onOpenRecent: ((URL, SessionTool) -> Void)?
+    private let title = NSTextField(labelWithString: "Abrir um projeto")
+    private let text = NSTextField(wrappingLabelWithString: "Escolha uma pasta para iniciar uma sessão com Codex ou Claude.")
+    private let openButton = TextButton(symbol: "folder.badge.plus", title: "Escolher pasta")
+    private let recent = NSTextField(labelWithString: "Último projeto")
+    private let name = NSTextField(labelWithString: "")
+    private let codex = TextButton(symbol: nil, title: "Abrir com Codex")
+    private let claude = TextButton(symbol: nil, title: "Abrir com Claude")
 
     override var isFlipped: Bool { true }
 
@@ -15,48 +18,59 @@ final class EmptyStateView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = Theme.background.cgColor
-        title.font = NSFont.systemFont(ofSize: 20, weight: .semibold)
+        title.font = .systemFont(ofSize: 24, weight: .semibold)
         title.textColor = Theme.textPrimary
-        text.font = NSFont.systemFont(ofSize: 13)
+        text.font = .systemFont(ofSize: 14)
         text.textColor = Theme.textSecondary
         openButton.primary = true
         openButton.action = { [weak self] in self?.onOpen?() }
         openButton.toolTip = "Abrir projeto (⌘N)"
-        for v in [title, text, openButton] as [NSView] { addSubview(v) }
+        recent.font = .systemFont(ofSize: 12)
+        recent.textColor = Theme.textSecondary
+        name.font = .systemFont(ofSize: 15, weight: .medium)
+        name.textColor = Theme.textPrimary
+        name.lineBreakMode = .byTruncatingMiddle
+        for v in [title, text, openButton, recent, name, codex, claude] as [NSView] { addSubview(v) }
+        setRecent(nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Atalho para reabrir a última pasta usada.
     func setRecent(_ url: URL?) {
-        recentButton?.removeFromSuperview()
-        recentButton = nil
-        guard let url, FileManager.default.fileExists(atPath: url.path) else { return }
-        let b = TextButton(symbol: "clock.arrow.circlepath", title: "Abrir \(url.lastPathComponent) de novo")
-        b.action = { [weak self] in self?.onOpenRecent?(url) }
-        addSubview(b)
-        recentButton = b
+        for v in [recent, name, codex, claude] as [NSView] { v.isHidden = url == nil }
         needsLayout = true
+        guard let url else { return }
+        name.stringValue = url.lastPathComponent
+        name.toolTip = url.path
+        for (button, tool) in [(codex, SessionTool.codex), (claude, SessionTool.claude)] {
+            button.action = { [weak self] in self?.onOpenRecent?(url, tool) }
+            button.setAccessibilityLabel("Abrir \(url.lastPathComponent) com \(tool.name)")
+            button.toolTip = url.path
+        }
     }
 
     override func layout() {
         super.layout()
-        let w = min(420, bounds.width - 64)
-        let x = (bounds.width - w) / 2
-        title.sizeToFit()
+        let w = min(368, bounds.width - 48)
+        let x = floor((bounds.width - w) / 2)
         text.preferredMaxLayoutWidth = w
         let th = text.fittingSize.height
-        let total = title.frame.height + 8 + th + 24 + 32
-        var y = (bounds.height - total) / 2
-        title.frame.origin = NSPoint(x: x, y: y)
-        y += title.frame.height + 8
+        let gap: CGFloat = bounds.height < 400 ? 24 : 40
+        let total = 38 + th + 54 + (recent.isHidden ? 0 : gap + 84)
+        var y = floor((bounds.height - total) / 2)
+        title.frame = NSRect(x: x, y: y, width: w, height: 30)
+        y += 38
         text.frame = NSRect(x: x, y: y, width: w, height: th)
-        y += th + 24
+        y += th + 18
         openButton.sizeToFit()
-        openButton.frame = NSRect(x: x, y: y, width: openButton.frame.width, height: 32)
-        if let r = recentButton {
-            r.sizeToFit()
-            r.frame = NSRect(x: openButton.frame.maxX + 8, y: y, width: r.frame.width, height: 32)
-        }
+        openButton.frame = NSRect(x: x, y: y, width: openButton.frame.width + 8, height: 36)
+        y += 36 + gap
+        recent.frame = NSRect(x: x, y: y, width: w, height: 16)
+        name.frame = NSRect(x: x, y: y + 20, width: w, height: 20)
+        codex.sizeToFit()
+        claude.sizeToFit()
+        let width = min(floor((w - 8) / 2), max(codex.frame.width, claude.frame.width) + 4)
+        codex.frame = NSRect(x: x, y: y + 52, width: width, height: 32)
+        claude.frame = codex.frame.offsetBy(dx: width + 8, dy: 0)
     }
 }
