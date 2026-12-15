@@ -13,7 +13,7 @@ enum KeyRemapper {
             // Shift+Enter = nova linha no prompt. Se o programa ligou o protocolo de teclado
             // do kitty, o SwiftTerm já manda a tecla certa; senão mandamos ESC+CR (Meta+Enter),
             // que o Claude Code entende como quebra de linha.
-            if isReturn && mods == .shift && terminal.keyboardModes.kittyFlags.isEmpty {
+            if isReturn, mods == .shift, terminal.keyboardEnhancementFlags.isEmpty {
                 terminal.send(txt: "\u{1b}\r")
                 return nil
             }

@@ -1,22 +1,29 @@
 import AppKit
 import SwiftTerm
 
-/// Uma sessão = um terminal rodando o claude numa pasta.
+/// Uma sessão = um terminal rodando o Claude ou o Codex numa pasta.
 final class Session: NSObject, LocalProcessTerminalViewDelegate {
     let directory: URL
+    let tool: SessionTool
     let terminal: DotTerminalView
     /// Nome fixo da sessão (`claude --name`), o mesmo que as outras sessões veem para mandar mensagem.
     let handle: String
     /// Posição no canvas do modo workflow.
     var canvasFrame: NSRect?
-    /// Avisos do Dot esperando o claude ficar livre (prompt vazio e parado) para serem entregues.
-    var pendingNotices: [String] = []
+    let bridge = SessionBridge()
+    struct Notice {
+        let text: String
+        let peerID: String?
+    }
+    var pendingNotices: [Notice] = []
+    var nextDelivery: TimeInterval = 0
     private(set) var title = ""
     var needsAttention = false
     private(set) var exited = false
     /// Id do arquivo de estado (`SessionStatus`); novo a cada sessão, então estado de outra não se mistura.
     let statusID = UUID().uuidString
-    /// O que o claude está fazendo, segundo os hooks (borda do cartão no canvas).
+    /// O Codex sinaliza mudanças de estado pela sequência OSC 7501.
+    private var codexStatus: TerminalOscObservation?
     private(set) var activity: SessionActivity = .idle
 
     var onChange: ((Session) -> Void)?
@@ -26,7 +33,8 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     /// Esta sessão mandou mensagem (SendMessage) para a sessão com este nome.
     var onMessage: ((Session, String) -> Void)?
 
-    init(directory: URL, handle: String) {
+    init(directory: URL, handle: String, tool: SessionTool = .claude) {
+        self.tool = tool
         self.directory = directory
         self.handle = handle
         terminal = DotTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
@@ -40,28 +48,39 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
 
     /// Chamar depois que o terminal já está na tela com o tamanho certo (o PTY nasce com esse tamanho).
     func start() {
-        let cmd = Shell.claudeCommand(name: handle)
-        SessionStatusWatcher.shared.register(self)
+        let cmd = Shell.sessionCommand(tool: tool, name: handle, port: bridge.name)
+        if tool == .claude {
+            SessionStatusWatcher.shared.register(self)
+        } else {
+            codexStatus = terminal.observeOscEvents(codes: [7501]) { [weak self] event in
+                let state = String(decoding: event.payload, as: UTF8.self).split(separator: ":").first
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.exited else { return }
+                    switch state {
+                    case "state=idle": self.setActivity(self.activity == .working ? .ready : .idle)
+                    case "state=working", "state=running", "state=busy": self.setActivity(.working)
+                    case "state=waiting", "state=blocked", "state=attention": self.setActivity(.attention)
+                    case "state=clear": self.setActivity(.idle)
+                    default: break
+                    }
+                }
+            }
+        }
         let env = Shell.environment() + ["DOT_STATUS_FILE=\(SessionStatus.file(for: statusID).path)"]
         terminal.startProcess(executable: cmd.executable, args: cmd.args,
                               environment: env, execName: cmd.execName,
                               currentDirectory: directory.path)
     }
 
-    /// Nome curto para a barra: o título que o claude dá à tarefa, sem o símbolo de status na frente.
-    /// Nome da tarefa dado pelo claude; nil enquanto ele ainda não deu um.
+    /// Nome da tarefa sem o símbolo de status nem o título padrão do cliente.
     var taskTitle: String? {
         let cleaned = title.drop { !$0.isLetter && !$0.isNumber }.trimmingCharacters(in: .whitespaces)
-        if cleaned.isEmpty || cleaned == "Claude Code" || cleaned == handle || exited { return nil }
+        if cleaned.isEmpty || (tool == .codex && cleaned == directory.lastPathComponent) || cleaned == "Claude Code" || cleaned == "Codex" || cleaned == "OpenAI Codex" || cleaned == handle || exited { return nil }
         return cleaned
     }
 
-    /// Sem nome de tarefa ainda: "Nova sessão" (o atalho ⌘N ao lado diferencia uma da outra).
-    func displayTitle(fallbackNumber n: Int) -> String {
-        taskTitle ?? (exited ? "Shell" : "Nova sessão")
-    }
-
     func stop() {
+        bridge.close()
         SessionStatusWatcher.shared.unregister(self)
         guard !exited else { return }
         exited = true
@@ -88,8 +107,9 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
         if activity == .ready { setActivity(.idle, persist: true, reason: "foco") }
     }
 
-    /// Teclas para o claude. Nenhum hook avisa Esc (interromper ou negar permissão) nem a resposta a um diálogo.
+    /// Esc e respostas a diálogos também podem mudar o estado da sessão.
     private func userKey(_ event: NSEvent) {
+        terminal.noteInput()
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let esc = event.keyCode == 53 && mods.isEmpty
         let enter = (event.keyCode == 36 || event.keyCode == 76) && mods.isEmpty
@@ -116,6 +136,7 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         exited = true
+        bridge.close()
         SessionStatusWatcher.shared.unregister(self)
         setActivity(.idle)
         onExit?(self)

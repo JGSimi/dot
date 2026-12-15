@@ -1,0 +1,162 @@
+import AppKit
+import XCTest
+@testable import Dot
+
+final class SessionBridgeTests: XCTestCase {
+    @MainActor
+    func testConnectedClientsExchangeMessagesOnlyWhileLinked() {
+        _ = NSApplication.shared
+        let directory = URL(fileURLWithPath: "/tmp")
+        let claude = Session(directory: directory, handle: "app-1", tool: .claude)
+        let codex = Session(directory: directory, handle: "app-2", tool: .codex)
+        let links = [Connection(a: claude, b: codex)]
+        for (source, destination) in [(claude, codex), (codex, claude)] {
+            let request = SessionBridge.Request(to: destination.handle, message: "Revisão pronta")
+            XCTAssertNil(Connection.enqueue(request, from: source, in: []))
+            XCTAssertNil(Connection.enqueue(request, from: destination, in: links))
+            XCTAssertTrue(Connection.enqueue(request, from: source, in: links) === destination)
+            XCTAssertEqual(destination.pendingNotices.count, 1)
+            XCTAssertEqual(destination.pendingNotices.first?.peerID, source.statusID)
+            XCTAssertTrue(destination.pendingNotices.first?.text.contains(source.tool.name) == true)
+            XCTAssertTrue(destination.pendingNotices.first?.text.contains(request.message) == true)
+            XCTAssertNil(Connection.enqueue(request, from: source, in: []))
+        }
+    }
+
+    @MainActor
+    func testMCPTransportToRunningSession() async throws {
+        let bridge = SessionBridge()
+        bridge.receive = { request in
+            .init(text: request.to + " recebeu " + request.message)
+        }
+        let name = bridge.name
+        let result = await Task.detached {
+            SessionBridge.send(.init(to: "dot-1", message: "olá"), to: name)
+        }.value
+        XCTAssertFalse(result.isError)
+        XCTAssertEqual(result.text, "dot-1 recebeu olá")
+        bridge.close()
+        let failure = await Task.detached {
+            SessionBridge.send(.init(to: "dot-1", message: "olá"), to: name)
+        }.value
+        XCTAssertTrue(failure.isError)
+    }
+
+    func testMCPHandlesHandshakeToolAndInvalidMessage() throws {
+        let initReply = DotMCP.respond(["method": "initialize", "id": 0, "params": ["protocolVersion": "2025-06-18"]]) { _ in
+            XCTFail(); return .failure("Unexpected call")
+        }
+        let capabilities = try XCTUnwrap(initReply?["result"] as? DotMCP.Object)
+        XCTAssertEqual(capabilities["protocolVersion"] as? String, "2025-06-18")
+        func call(_ text: String) -> DotMCP.Object? {
+            let args = ["to": "app-1", "message": text]
+            return DotMCP.respond(["method": "tools/call", "id": 2,
+                                   "params": ["name": "dot_send", "arguments": args]]) { request in
+                XCTAssertEqual(request.message, "olá")
+                XCTAssertEqual(request.to, "app-1")
+                return .init(text: "OK")
+            }
+        }
+        XCTAssertNotNil(call("olá")?["result"])
+        XCTAssertNotNil(call(" ")?["error"])
+        XCTAssertNotNil(call(String(repeating: "x", count: 4097))?["error"])
+    }
+
+    @MainActor
+    func testCodexAndClaudePromptsProtectDraftsAndDialogs() {
+        _ = NSApplication.shared
+        for tool in SessionTool.allCases {
+            let view = DotTerminalView(frame: NSRect(x: 0, y: 0, width: 700, height: 360))
+            let mark = tool == .codex ? "›" : "❯"
+            let row = view.terminalDimensions.rows - 3
+            let esc = "\u{1b}["
+            func render(_ text: String, footer: String = "") {
+                view.feed(text: "\(esc)?2004h\(esc)2J\(esc)\(row);1H────\r\n\(mark) \(text)\r\n────\r\n\(footer)\(esc)\(row+1);3H")
+            }
+            render("\(esc)2mAsk Codex to do anything\(esc)0m")
+            XCTAssertTrue(view.isIdlePrompt(for: tool))
+            render("rascunho")
+            XCTAssertFalse(view.isIdlePrompt(for: tool))
+            render("", footer: "esc to interrupt")
+            XCTAssertFalse(view.isIdlePrompt(for: tool))
+            render("", footer: "enter to confirm")
+            XCTAssertFalse(view.isIdlePrompt(for: tool))
+            view.feed(text: "\(esc)2J% ")
+            XCTAssertFalse(view.isIdlePrompt(for: tool))
+        }
+    }
+
+    @MainActor
+    func testStdioHelperDeliversToLinkedSession() async throws {
+        _ = NSApplication.shared
+        let directory = URL(fileURLWithPath: "/tmp")
+        let claude = Session(directory: directory, handle: "app-1", tool: .claude)
+        let codex = Session(directory: directory, handle: "app-2", tool: .codex)
+        let link = Connection(a: claude, b: codex)
+        let helper = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("Dot")
+        guard FileManager.default.isExecutableFile(atPath: helper.path) else {
+            throw XCTSkip("O executável do Dot deve estar ao lado do pacote de testes.")
+        }
+        for (source, destination) in [(claude, codex), (codex, claude)] {
+            source.bridge.receive = { request in
+                guard Connection.enqueue(request, from: source, in: [link]) != nil else { return .failure("Sem conexão") }
+                return .init(text: "OK")
+            }
+            defer { source.bridge.receive = nil }
+            let port = source.bridge.name
+            let handle = destination.handle
+            let data = try await Task.detached {
+                let process = Process(), input = Pipe(), output = Pipe()
+                process.executableURL = helper
+                process.arguments = ["--dot-mcp", port]
+                process.standardInput = input
+                process.standardOutput = output
+                try process.run()
+                let rpc = """
+                {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+                {"jsonrpc":"2.0","method":"notifications/initialized"}
+                {"jsonrpc":"2.0","id":2,"method":"tools/list"}
+                {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dot_send","arguments":{"to":"\(handle)","message":"olá"}}}
+
+                """
+                try input.fileHandleForWriting.write(contentsOf: Data(rpc.utf8))
+                try input.fileHandleForWriting.close()
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                return data
+            }.value
+            let messages = data.split(separator: 10)
+            XCTAssertEqual(messages.count, 3)
+            let last = try JSONSerialization.jsonObject(with: XCTUnwrap(messages.last)) as? DotMCP.Object
+            let result = last?["result"] as? DotMCP.Object
+            XCTAssertEqual(result?["isError"] as? Bool, false)
+            XCTAssertEqual(destination.pendingNotices.first?.peerID, source.statusID)
+        }
+    }
+
+    @MainActor
+    func testToolLabelsInCompactCardsAndTabs() throws {
+        _ = NSApplication.shared
+        func fields(_ view: NSView) -> [NSTextField] {
+            view.subviews.compactMap { $0 as? NSTextField } + view.subviews.flatMap(fields)
+        }
+        for tool in SessionTool.allCases {
+            let dot = Dot(directory: URL(fileURLWithPath: "/tmp"))
+            let session = Session(directory: dot.directory, handle: "um-projeto-com-nome-longo-1", tool: tool)
+            let card = SessionCard(session: session)
+            card.frame.size = NSSize(width: 360, height: 240)
+            card.update(dot: dot, number: 1, focused: true, linkedTo: [])
+            let pill = SessionPill(frame: NSRect(x: 0, y: 0, width: 96, height: 28))
+            pill.update(session: session, number: 1, active: true)
+            for view in [card as NSView, pill] {
+                view.layoutSubtreeIfNeeded()
+                let label = try XCTUnwrap(fields(view).first { $0.stringValue == tool.name })
+                let color = try XCTUnwrap(label.textColor?.usingColorSpace(.sRGB))
+                XCTAssertEqual(color.redComponent > color.blueComponent, tool == .claude)
+                XCTAssertFalse(label.isHidden)
+                XCTAssertGreaterThan(label.frame.width, 24)
+                XCTAssertTrue(label.superview?.bounds.contains(label.frame) == true)
+            }
+        }
+    }
+}

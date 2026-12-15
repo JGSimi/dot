@@ -84,9 +84,8 @@ final class SidebarView: NSView {
             let v = DotItemView()
             v.onSelect = { [weak self] d in self?.controller?.select(d, feedback: true) }
             v.onClose = { [weak self] d in self?.controller?.close(d) }
-            v.onNewSession = { [weak self] d in
-                self?.controller?.select(d)
-                self?.controller?.newSession(nil)
+            v.onNewSession = { [weak self] d, tool in
+                self?.controller?.workflowNewSession(in: d, tool: tool)
             }
             v.onSelectSession = { [weak self] d, s in self?.controller?.select(s, in: d, feedback: true) }
             v.onHover = { [weak self] view, inside in self?.setHovered(view, inside) }
@@ -331,7 +330,7 @@ final class DotItemView: HoverView {
     private var showNumbers = false
     var onSelect: ((Dot) -> Void)?
     var onClose: ((Dot) -> Void)?
-    var onNewSession: ((Dot) -> Void)?
+    var onNewSession: ((Dot, SessionTool) -> Void)?
 
     private let badge = CALayer()
     private let letter = NSTextField(labelWithString: "")
@@ -483,10 +482,9 @@ final class DotItemView: HoverView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard dot != nil else { return nil }
-        let m = NSMenu()
-        m.addItem(ClosureMenuItem("Nova sessão neste dot") { [weak self] in
-            if let d = self?.dot { self?.onNewSession?(d) }
-        })
+        let m = SessionTool.menu { [weak self] tool in
+            if let d = self?.dot { self?.onNewSession?(d, tool) }
+        }
         m.addItem(.separator())
         m.addItem(ClosureMenuItem("Mostrar no Finder") { [weak self] in
             if let d = self?.dot?.directory { NSWorkspace.shared.activateFileViewerSelecting([d]) }

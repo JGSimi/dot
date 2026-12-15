@@ -17,7 +17,7 @@ protocol WorkflowHost: AnyObject {
     func workflowConnect(_ a: Session, _ b: Session)
     func workflowDisconnect(_ a: Session, _ b: Session)
     func workflowClose(_ session: Session)
-    func workflowNewSession(in dot: Dot)
+    func workflowNewSession(in dot: Dot, tool: SessionTool)
     /// Sai do canvas com a sessão ocupando a janela toda.
     func workflowExpand(_ session: Session)
 }
@@ -25,6 +25,8 @@ protocol WorkflowHost: AnyObject {
 /// Medidas e cores do canvas (inspirado no Freeform: grade, guias amarelas, pontos azuis de conexão).
 enum CanvasStyle {
     static let grid: CGFloat = 24
+    // Espaço para afastar o zoom sem encostar nas bordas superior e esquerda.
+    static let layoutInset = grid * 200
     static let cardSize = NSSize(width: 576, height: 384)
     static let cardRadius: CGFloat = 14
     static let groupPadding: CGFloat = 20
@@ -48,8 +50,11 @@ final class WorkflowView: NSView {
     private let tipLabel = NSTextField(labelWithString: "")
     private var monitor: Any?
     private var didInitialFit = false
-    /// Destino da rolagem decidido no começo do gesto e mantido até o fim da inércia.
-    private var scrollToCard = false
+    private var pendingFit: DispatchWorkItem?
+    private var gesture = CanvasScrollGesture()
+    private var feedback = CanvasFeedback()
+    private var pinching = false
+    private var panButton: Int?
     private let localhostButton = TextButton(symbol: "globe", title: "Abrir localhost")
     private var servers: [LocalServer] = []
     private var serverTimer: Timer?
@@ -78,6 +83,7 @@ final class WorkflowView: NSView {
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = false
         scroll.hasHorizontalScroller = false
+        scroll.usesPredominantAxisScrolling = false
         scroll.allowsMagnification = true
         scroll.minMagnification = 0.2
         scroll.maxMagnification = 2
@@ -103,8 +109,8 @@ final class WorkflowView: NSView {
         minus.action = { [weak self] in self?.zoomStep(1 / 1.25) }
         let plus = HeaderButton(symbol: "plus", label: "Aumentar zoom")
         plus.action = { [weak self] in self?.zoomStep(1.25) }
-        zoomLabel.toolTip = "Voltar para 100%"
-        zoomLabel.action = { [weak self] in self?.zoomTo(1) }
+        zoomLabel.toolTip = "Clique para voltar a 100%. Use a pinça ou ⌘ + rolagem para dar zoom. Segure ⌥ e arraste para mover o canvas."
+        zoomLabel.action = { [weak self] in self?.resetZoom() }
         zoomBar.addSubview(minus); zoomBar.addSubview(zoomLabel); zoomBar.addSubview(plus)
 
         tipLabel.font = NSFont.systemFont(ofSize: 12)
@@ -140,65 +146,125 @@ final class WorkflowView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil, monitor == nil {
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify, .smartMagnify, .keyDown, .otherMouseDown, .otherMouseDragged, .otherMouseUp]) { [weak self] e in
-                self?.route(e) ?? e
+            let mask: NSEvent.EventTypeMask = [.scrollWheel, .magnify, .smartMagnify, .keyDown,
+                                              .leftMouseDown, .leftMouseDragged, .leftMouseUp,
+                                              .otherMouseDown, .otherMouseDragged, .otherMouseUp]
+            monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] e in
+                guard let self else { return e }
+                return self.route(e)
             }
         } else if window == nil, let m = monitor {
             NSEvent.removeMonitor(m); monitor = nil
+            interruptNavigation()
+            canvas.endPan()
+            panButton = nil
+            pinching = false
+            gesture = CanvasScrollGesture()
         }
         serverTimer?.invalidate(); serverTimer = nil
-        if window != nil {
+        if window != nil, host != nil {
             scanServers()
             serverTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.scanServers() }
         }
     }
 
-    private func route(_ e: NSEvent) -> NSEvent? {
-        guard e.window === window, superview != nil else { return e }
-        if e.type == .keyDown {
-            if e.keyCode == 53, canvas.isLinking { canvas.cancelLink(); return nil }
-            return e
-        }
-        switch e.type {
-        case .otherMouseDown:
-            guard bounds.contains(convert(e.locationInWindow, from: nil)) else { return e }
-            canvas.beginPan(e); return nil
-        case .otherMouseDragged: canvas.pan(e); return nil
-        case .otherMouseUp: canvas.endPan(); return nil
-        default: break
-        }
-        let local = convert(e.locationInWindow, from: nil)
-        guard bounds.contains(local), ![actions, zoomBar, tip].contains(where: { $0.frame.contains(local) }) else { return e }
-        let p = canvas.convert(e.locationInWindow, from: nil)
-        let card = canvas.anyCard(at: p)
-        switch e.type {
-        case .magnify:
-            // Zoom nativo: durante a pinça a Apple só escala a imagem; os terminais redesenham no fim.
-            scroll.magnify(with: e)
-            zoomChanged()
-            return nil
-        case .smartMagnify:
-            scroll.smartMagnify(with: e)
-            return nil
-        case .scrollWheel:
-            if !e.modifierFlags.intersection([.command, .control]).isEmpty {
-                let d = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY * 0.01 : e.scrollingDeltaY * 0.08
-                zoom(to: scroll.magnification * (1 + d), at: p, animated: false)
-                return nil
-            }
-            // Na sessão em foco, a rolagem é do terminal; no resto, move o canvas. Decidido no começo do gesto:
-            // se o cartão passar sob o cursor no meio do movimento, o canvas continua andando.
-            let starting = e.phase == .began || (e.phase.isEmpty && e.momentumPhase.isEmpty)
-            if starting { scrollToCard = card.map { $0.focused && !$0.headerFrame.contains(p) } ?? false }
-            if scrollToCard { return e }
-            scroll.scrollWheel(with: e)
-            return nil
-        default:
-            return e
-        }
+    private func isOverCanvas(_ event: NSEvent) -> Bool {
+        // O Brain e os controles flutuantes podem cobrir o canvas na mesma janela.
+        guard let root = window?.contentView,
+              let hit = root.hitTest(event.locationInWindow) else { return false }
+        return hit === scroll || hit.isDescendant(of: scroll)
     }
 
-    private func visibleRect(contains r: NSRect) -> Bool { scroll.contentView.bounds.contains(r) }
+    private func route(_ e: NSEvent) -> NSEvent? {
+        guard e.window === window, superview != nil else { return e }
+        switch e.type {
+        case .keyDown:
+            if e.keyCode == 53, canvas.isLinking { canvas.cancelLink(); return nil }
+        case .leftMouseDown, .otherMouseDown:
+            guard isOverCanvas(e) else { return e }
+            interruptNavigation()
+            // ⌥ e o botão do meio permitem arrastar por cima do terminal sem perder o foco.
+            guard e.buttonNumber == 2 || (e.buttonNumber == 0 && e.modifierFlags.contains(.option)) else { return e }
+            panButton = e.buttonNumber
+            canvas.beginPan(e)
+            return nil
+        case .leftMouseDragged, .otherMouseDragged:
+            guard panButton == e.buttonNumber else { return e }
+            canvas.pan(e)
+            return nil
+        case .leftMouseUp, .otherMouseUp:
+            guard panButton == e.buttonNumber else { return e }
+            panButton = nil
+            canvas.endPan()
+            return nil
+        case .magnify:
+            if e.phase.contains(.began) || e.phase.isEmpty { pinching = isOverCanvas(e) }
+            guard pinching else { return e }
+            interruptNavigation()
+            let before = scroll.magnification
+            scroll.magnify(with: e)
+            zoomFeedback(from: before, to: scroll.magnification)
+            if !e.phase.isDisjoint(with: [.ended, .cancelled]) { pinching = false }
+            return nil
+        case .smartMagnify:
+            guard isOverCanvas(e) else { return e }
+            let p = canvas.convert(e.locationInWindow, from: nil)
+            if let card = canvas.anyCard(at: p) {
+                let target = fitted(card.frame.insetBy(dx: -36, dy: -36))
+                let current = viewport
+                if abs(current.scale - target.scale) < 0.01,
+                   hypot(current.center.x - target.center.x, current.center.y - target.center.y) < 2 {
+                    fitAll(animated: true)
+                } else { focus(card) }
+            } else { fitAll(animated: true) }
+            return nil
+        case .scrollWheel:
+            let destination = gesture.route(phase: e.phase, momentum: e.momentumPhase) {
+                guard self.isOverCanvas(e) else { return .content }
+                let p = self.canvas.convert(e.locationInWindow, from: nil)
+                let body = self.canvas.anyCard(at: p).map { $0.focused && !$0.headerFrame.contains(p) } ?? false
+                return CanvasScrollGesture.destination(modifiers: e.modifierFlags, overFocusedBody: body)
+            }
+            switch destination {
+            case .content: return e
+            case .zoom:
+                // Soltar ⌘ durante a inércia não deve deslocar o canvas nem continuar ampliando.
+                guard e.momentumPhase.isEmpty, e.scrollingDeltaY != 0 else { return nil }
+                let factor = CanvasScrollGesture.zoomFactor(delta: e.scrollingDeltaY, precise: e.hasPreciseScrollingDeltas)
+                let anchor = canvas.convert(e.locationInWindow, from: nil)
+                zoom(by: factor, at: anchor, duration: e.hasPreciseScrollingDeltas ? 0 : 0.115)
+            case .pan:
+                if e.hasPreciseScrollingDeltas {
+                    if !e.phase.contains(.mayBegin) { interruptNavigation() }
+                    scroll.scrollWheel(with: e)
+                } else {
+                    // O AppKit já troca os eixos com ⇧ na maioria dos mouses.
+                    var dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
+                    if e.modifierFlags.contains(.shift), dx == 0 { swap(&dx, &dy) }
+                    var target = targetViewport(for: .wheel)
+                    target.center.x -= dx * 36 / target.scale
+                    target.center.y -= dy * 36 / target.scale
+                    navigate(to: target, duration: 0.125, kind: .wheel)
+                }
+            }
+            return nil
+        default: break
+        }
+        return e
+    }
+
+    private func pulse() {
+        guard window?.isKeyWindow == true, Settings.canvasHaptics, feedback.allowPulse(at: CACurrentMediaTime()) else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
+
+    private func zoomFeedback(from old: CGFloat, to new: CGFloat) {
+        if feedback.crossedActualSize(from: old, to: new) { pulse() }
+    }
+
+    func alignmentChanged(x: CGFloat?, y: CGFloat?) {
+        if feedback.alignment(x: x, y: y) { pulse() }
+    }
 
     // MARK: Sincronizar com o modelo
 
@@ -209,9 +275,7 @@ final class WorkflowView: NSView {
         if sessions.contains(where: { $0.canvasFrame == nil }) { arrange(animated: didInitialFit, onlyNew: didInitialFit) }
         if !didInitialFit, !sessions.isEmpty, bounds.width > 100 {
             didInitialFit = true
-            DispatchQueue.main.async { self.fitAll(animated: false) }
-            // De novo depois que a janela termina de assentar (tamanho final do canvas).
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.fitAll(animated: false) }
+            scheduleInitialFit()
         }
         updateTip()
         zoomChanged()
@@ -221,7 +285,18 @@ final class WorkflowView: NSView {
         super.setFrameSize(newSize)
         if !didInitialFit, newSize.width > 100, canvas.contentRect() != nil {
             didInitialFit = true
-            DispatchQueue.main.async { self.fitAll(animated: false) }
+            scheduleInitialFit()
+        }
+    }
+
+    private func scheduleInitialFit() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window != nil else { return }
+            self.fitAll(animated: false)
+            // A janela ainda pode mudar de tamanho. Qualquer gesto cancela este segundo ajuste.
+            let fit = DispatchWorkItem { [weak self] in self?.fitAll(animated: false) }
+            self.pendingFit = fit
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: fit)
         }
     }
 
@@ -244,9 +319,9 @@ final class WorkflowView: NSView {
     func arrange(animated: Bool, onlyNew: Bool = false) {
         guard let host else { return }
         let g = CanvasStyle.grid, size = CanvasStyle.cardSize
-        var x: CGFloat = g * 40
+        var x: CGFloat = CanvasStyle.layoutInset
         for dot in host.dots {
-            var y: CGFloat = g * 40
+            var y: CGFloat = CanvasStyle.layoutInset
             var widest: CGFloat = size.width
             for s in dot.sessions {
                 let f = NSRect(x: x, y: y, width: size.width, height: size.height)
@@ -258,102 +333,129 @@ final class WorkflowView: NSView {
             x = CanvasStyle.snap(x + widest + g * 6)
         }
         if !onlyNew { canvas.arrangePages(x: x) }
-        canvas.applyFrames(animated: animated)
+        canvas.applyFrames(animated: animated && !onlyNew && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         if animated && !onlyNew { fitAll(animated: true) }
     }
 
-    // MARK: Zoom
+    // MARK: Navegação
+
+    private enum MotionKind { case wheel, zoom, framing }
+    private struct Motion {
+        let start: CanvasViewport
+        let end: CanvasViewport
+        let kind: MotionKind
+        let time: CFTimeInterval
+        let duration: CFTimeInterval
+    }
+    private var motion: Motion?
+    private var displayLink: CADisplayLink?
+    private var viewport: CanvasViewport {
+        let r = scroll.contentView.bounds
+        return CanvasViewport(center: NSPoint(x: r.midX, y: r.midY), scale: scroll.magnification)
+    }
+
+    private func targetViewport(for kind: MotionKind) -> CanvasViewport {
+        guard let motion, motion.kind == kind else { return viewport }
+        return motion.end
+    }
+
+    private func fitted(_ rect: NSRect) -> CanvasViewport {
+        let scale = min(1, scroll.bounds.width / rect.width, (scroll.bounds.height - 60) / rect.height)
+        return CanvasViewport(center: NSPoint(x: rect.midX, y: rect.midY), scale: max(scroll.minMagnification, scale))
+    }
 
     func fitAll(animated: Bool) {
         guard let rect = canvas.contentRect() else { return }
-        show(rect.insetBy(dx: -48, dy: -48), maxMagnification: 1, animated: animated)
+        navigate(to: fitted(rect.insetBy(dx: -48, dy: -48)), duration: animated ? 0.28 : 0)
     }
 
-    /// Aproxima a sessão (até 100%) e a coloca em foco.
     func focus(_ card: CanvasCard) {
         card.focusCard()
-        show(card.frame.insetBy(dx: -36, dy: -36), maxMagnification: 1, animated: true)
+        navigate(to: fitted(card.frame.insetBy(dx: -36, dy: -36)), duration: 0.26)
     }
 
-    private func show(_ target: NSRect, maxMagnification: CGFloat, animated: Bool) {
-        let mag = min(maxMagnification, max(scroll.minMagnification,
-                                            min(scroll.bounds.width / target.width, (scroll.bounds.height - 60) / target.height)))
-        let size = NSSize(width: scroll.bounds.width / mag, height: scroll.bounds.height / mag)
-        let origin = NSPoint(x: target.midX - size.width / 2, y: target.midY - size.height / 2)
-        if animated {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.3
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                ctx.allowsImplicitAnimation = true
-                scroll.animator().magnification = mag
-                scroll.contentView.animator().setBoundsOrigin(origin)
-            } completionHandler: { [weak self] in
-                guard let self else { return }
-                self.scroll.reflectScrolledClipView(self.scroll.contentView)
-                self.zoomChanged()
-            }
-        } else {
-            scroll.magnification = mag
-            scroll.contentView.setBoundsOrigin(origin)
-            scroll.reflectScrolledClipView(scroll.contentView)
-            zoomChanged()
+    private func interruptNavigation() {
+        pendingFit?.cancel()
+        pendingFit = nil
+        displayLink?.invalidate()
+        displayLink = nil
+        motion = nil
+    }
+
+    /// Uma única transição interrompível. Eventos da roda se acumulam no destino, sem enfileirar animações.
+    private func navigate(to target: CanvasViewport, duration: TimeInterval, kind: MotionKind = .framing) {
+        pendingFit?.cancel()
+        pendingFit = nil
+        guard duration > 0, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            interruptNavigation()
+            apply(target)
+            return
+        }
+        motion = Motion(start: viewport, end: target, kind: kind, time: CACurrentMediaTime(), duration: duration)
+        if displayLink == nil {
+            let link = self.displayLink(target: self, selector: #selector(advanceNavigation(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
         }
     }
 
-    private func zoom(to mag: CGFloat, at p: NSPoint, animated: Bool) {
-        let m = min(scroll.maxMagnification, max(scroll.minMagnification, mag))
-        if animated {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.2
-                scroll.animator().setMagnification(m, centeredAt: p)
-            }
+    @objc private func advanceNavigation(_ link: CADisplayLink) {
+        guard let motion else { return }
+        let t = min(1, max(0, (link.targetTimestamp - motion.time) / motion.duration))
+        let eased = 1 - (1 - t) * (1 - t) * (1 - t)
+        apply(motion.start.interpolated(to: motion.end, fraction: eased))
+        if t >= 1 { interruptNavigation() }
+    }
+
+    private func apply(_ position: CanvasViewport) {
+        let clip = scroll.contentView
+        if scroll.magnification != position.scale { scroll.magnification = position.scale }
+        clip.scroll(to: NSPoint(x: position.center.x - clip.bounds.width / 2,
+                                y: position.center.y - clip.bounds.height / 2))
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    private func zoom(by factor: CGFloat, at anchor: NSPoint, duration: TimeInterval) {
+        let current = viewport
+        let old = duration > 0 ? targetViewport(for: .zoom).scale : current.scale
+        let scale = min(scroll.maxMagnification, max(scroll.minMagnification, old * factor))
+        guard scale != old else { return }
+        zoomFeedback(from: old, to: scale)
+        if duration == 0 {
+            interruptNavigation()
+            scroll.setMagnification(scale, centeredAt: anchor)
         } else {
-            scroll.setMagnification(m, centeredAt: p)
+            navigate(to: current.zoomed(to: scale, at: anchor), duration: duration, kind: .zoom)
         }
-        zoomChanged()
     }
 
-    func zoomStep(_ f: CGFloat) {
-        let c = scroll.contentView.bounds
-        zoom(to: scroll.magnification * f, at: NSPoint(x: c.midX, y: c.midY), animated: true)
+    func zoomStep(_ factor: CGFloat) {
+        zoom(by: factor, at: viewport.center, duration: 0.19)
     }
 
-    private func zoomTo(_ m: CGFloat) {
-        let c = scroll.contentView.bounds
-        zoom(to: m, at: NSPoint(x: c.midX, y: c.midY), animated: true)
+    private func resetZoom() {
+        let current = viewport
+        zoomFeedback(from: current.scale, to: 1)
+        navigate(to: CanvasViewport(center: current.center, scale: 1), duration: 0.19, kind: .zoom)
     }
 
     @objc private func zoomChanged() {
         grid.needsDisplay = true
-        zoomLabel.title = "\(Int((scroll.magnification * 100).rounded()))%"
+        let title = "\(Int((scroll.magnification * 100).rounded()))%"
+        if zoomLabel.title != title { zoomLabel.title = title }
     }
 
     /// Traz o cartão para a tela sem mudar o zoom.
-    func revealCard(_ c: CanvasCard) {
-        guard !visibleRect(contains: c.frame) else { return }
-        let size = scroll.contentView.bounds.size
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.25
-            ctx.allowsImplicitAnimation = true
-            scroll.contentView.animator().setBoundsOrigin(NSPoint(x: c.frame.midX - size.width / 2, y: c.frame.midY - size.height / 2))
-        } completionHandler: { [weak self] in
-            guard let self else { return }
-            self.scroll.reflectScrolledClipView(self.scroll.contentView)
-            self.zoomChanged()
-        }
+    private func revealFrame(_ frame: NSRect) {
+        guard !scroll.contentView.bounds.contains(frame) else { return }
+        let target = CanvasViewport(center: NSPoint(x: frame.midX, y: frame.midY), scale: scroll.magnification)
+        navigate(to: target, duration: 0.22)
     }
 
+    func revealCard(_ card: CanvasCard) { revealFrame(card.frame) }
+
     func reveal(_ session: Session) {
-        guard let f = session.canvasFrame, !visibleRect(contains: f) else { return }
-        let size = scroll.contentView.bounds.size
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.25
-            ctx.allowsImplicitAnimation = true
-            scroll.contentView.animator().setBoundsOrigin(NSPoint(x: f.midX - size.width / 2, y: f.midY - size.height / 2))
-        } completionHandler: { [weak self] in
-            guard let self else { return }
-            self.scroll.reflectScrolledClipView(self.scroll.contentView)
-        }
+        if let frame = session.canvasFrame { revealFrame(frame) }
     }
 
     func detachAll() { canvas.removeAllCards() }
@@ -460,6 +562,7 @@ final class WorkflowCanvas: NSView {
     var isLinking: Bool { linkFrom != nil }
 
     private var panStart: (NSPoint, NSPoint)?
+    private var dragged = false
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -529,7 +632,7 @@ final class WorkflowCanvas: NSView {
             }
             let header = groups[gid] ?? {
                 let h = GroupHeader()
-                h.onAdd = { [weak self, weak dot] in if let dot { self?.host?.workflowNewSession(in: dot) } }
+                h.onAdd = { [weak self, weak dot] tool in if let dot { self?.host?.workflowNewSession(in: dot, tool: tool) } }
                 addSubview(h, positioned: .below, relativeTo: portLayer)
                 groups[gid] = h
                 return h
@@ -545,7 +648,7 @@ final class WorkflowCanvas: NSView {
                     return c
                 }()
                 card.adoptTerminal()
-                let linked = connections.filter { $0.involves(s) }.map { $0.other(s).handle }
+                let linked = connections.filter { $0.involves(s) }.map { $0.other(s) }.map { "\($0.tool.name) · \($0.handle)" }
                 card.update(dot: dot, number: i + 1, focused: s === current && focusedPage == nil && !nothingFocused, linkedTo: linked)
                 if let f = s.canvasFrame, card.frame != f { card.frame = f }
             }
@@ -608,7 +711,7 @@ final class WorkflowCanvas: NSView {
     /// Organizar: páginas numa coluna depois das sessões.
     func arrangePages(x: CGFloat) {
         let g = CanvasStyle.grid
-        var y = g * 40
+        var y = CanvasStyle.layoutInset
         for p in WebPage.open {
             p.frame = NSRect(origin: NSPoint(x: x, y: y), size: p.frame.size)
             y = CanvasStyle.snap(p.frame.maxY + g * 4)
@@ -739,15 +842,6 @@ final class WorkflowCanvas: NSView {
         subviews.reversed().compactMap { $0 as? SessionCard }.first { $0.frame.insetBy(dx: -margin, dy: -margin).contains(p) }
     }
 
-    /// Toque duplo de dois dedos (zoom nativo): aproxima a sessão sob o cursor, senão enquadra tudo.
-    override func rectForSmartMagnification(at location: NSPoint, in visibleRect: NSRect) -> NSRect {
-        if let c = anyCard(at: location) {
-            c.focusCard()
-            return c.frame.insetBy(dx: -36, dy: -36)
-        }
-        return contentRect()?.insetBy(dx: -48, dy: -48) ?? visibleRect
-    }
-
     private func groupRect(_ dot: Dot) -> NSRect? {
         let frames = dot.sessions.compactMap { cards[ObjectIdentifier($0)]?.frame }
         guard var r = frames.first else { return nil }
@@ -795,25 +889,38 @@ final class WorkflowCanvas: NSView {
             CATransaction.commit()
             cardChanged(card)
         }
+        workflow?.alignmentChanged(x: bestX?.x, y: bestY?.y)
         setGuides(guides)
     }
 
     func resize(_ card: CanvasCard, to proposed: NSSize) {
         let f = card.frame
-        var maxX = CanvasStyle.snap(f.minX + max(360, proposed.width))
-        var maxY = CanvasStyle.snap(f.minY + max(240, proposed.height))
-        var guides: [(NSPoint, NSPoint)] = []
+        let x = f.minX + proposed.width, y = f.minY + proposed.height
         let th = 7 / max(workflow?.scroll.magnification ?? 1, 0.2)
-        for o in allCards where o !== card {
-            if abs(o.frame.maxX - (f.minX + proposed.width)) < th { maxX = o.frame.maxX; guides.append((NSPoint(x: maxX, y: min(f.minY, o.frame.minY) - 16), NSPoint(x: maxX, y: max(f.maxY, o.frame.maxY) + 16))) }
-            if abs(o.frame.maxY - (f.minY + proposed.height)) < th { maxY = o.frame.maxY; guides.append((NSPoint(x: min(f.minX, o.frame.minX) - 16, y: maxY), NSPoint(x: max(f.maxX, o.frame.maxX) + 16, y: maxY))) }
-        }
+        let others = allCards.filter { $0 !== card }.map(\.frame)
+        let alignedX = others.filter { $0.maxX >= f.minX + 360 && abs($0.maxX - x) < th }
+            .min { abs($0.maxX - x) < abs($1.maxX - x) }
+        let alignedY = others.filter { $0.maxY >= f.minY + 240 && abs($0.maxY - y) < th }
+            .min { abs($0.maxY - y) < abs($1.maxY - y) }
+        let maxX = alignedX?.maxX ?? CanvasStyle.snap(x)
+        let maxY = alignedY?.maxY ?? CanvasStyle.snap(y)
         let new = NSRect(x: f.minX, y: f.minY, width: max(360, maxX - f.minX), height: max(240, maxY - f.minY))
+        var guides: [(NSPoint, NSPoint)] = []
+        if let o = alignedX {
+            guides.append((NSPoint(x: maxX, y: min(f.minY, o.minY) - 16), NSPoint(x: maxX, y: max(new.maxY, o.maxY) + 16)))
+        }
+        if let o = alignedY {
+            guides.append((NSPoint(x: min(f.minX, o.minX) - 16, y: maxY), NSPoint(x: max(new.maxX, o.maxX) + 16, y: maxY)))
+        }
         if new != f { card.frame = new; cardChanged(card) }
+        workflow?.alignmentChanged(x: alignedX?.maxX, y: alignedY?.maxY)
         setGuides(guides)
     }
 
-    func endGesture() { setGuides([]) }
+    func endGesture() {
+        workflow?.alignmentChanged(x: nil, y: nil)
+        setGuides([])
+    }
 
     private func setGuides(_ g: [(NSPoint, NSPoint)]) {
         let path = CGMutablePath()
@@ -882,8 +989,8 @@ final class WorkflowCanvas: NSView {
             }
             let c = connections[i]
             let hot = i == hoverConnection
-            let pending = c.a.pendingNotices.contains { $0.contains("\"\(c.b.handle)\"") }
-                || c.b.pendingNotices.contains { $0.contains("\"\(c.a.handle)\"") }
+            let pending = c.a.pendingNotices.contains { $0.peerID == c.b.statusID }
+                || c.b.pendingNotices.contains { $0.peerID == c.a.statusID }
             let color = hot ? CanvasStyle.blue.cgColor : NSColor(white: 1, alpha: 0.55).cgColor
             let s = wireShapes[i], e = wireEnds[i], pill = wirePills[i]
             s.isHidden = false; e.isHidden = false; pill.isHidden = false
@@ -934,9 +1041,8 @@ final class WorkflowCanvas: NSView {
 
     /// Uma sessão mandou mensagem para a outra: a ligação entre elas acende por um instante.
     func flashConnection(from a: Session, to b: Session) {
-        guard let i = connections.firstIndex(where: { $0.same(a, b) }), i < wireShapes.count,
-              let dot = dots.first(where: { $0.sessions.contains { $0 === a } }) else { return }
-        let color = Theme.accent(for: dot.name).cgColor
+        guard let i = connections.firstIndex(where: { $0.same(a, b) }), i < wireShapes.count else { return }
+        let color = a.tool.color.cgColor
         let base = NSColor(white: 1, alpha: 0.55).cgColor
         for (layer, key) in [(wireShapes[i], "strokeColor"), (wireEnds[i], "fillColor")] {
             let anim = CAKeyframeAnimation(keyPath: key)
@@ -1051,24 +1157,26 @@ final class WorkflowCanvas: NSView {
             return
         }
         if event.clickCount == 2 { workflow?.fitAll(animated: true); return }
-        unfocusAll()
         beginPan(event)
     }
 
     override func mouseDragged(with event: NSEvent) { pan(event) }
-    override func mouseUp(with event: NSEvent) { endPan() }
-    // Botão do meio arrasta o canvas em qualquer lugar (também sobre as sessões).
-    override func otherMouseDown(with event: NSEvent) { beginPan(event) }
-    override func otherMouseDragged(with event: NSEvent) { pan(event) }
-    override func otherMouseUp(with event: NSEvent) { endPan() }
+    override func mouseUp(with event: NSEvent) {
+        if panStart != nil && !dragged { unfocusAll() }
+        endPan()
+    }
 
     func beginPan(_ event: NSEvent) {
+        endPan()
+        dragged = false
         panStart = (event.locationInWindow, workflow?.scroll.contentView.bounds.origin ?? .zero)
         NSCursor.closedHand.push()
     }
 
     func pan(_ event: NSEvent) {
         guard let (start, origin) = panStart, let scroll = workflow?.scroll else { return }
+        guard dragged || hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) >= 2 else { return }
+        dragged = true
         let mag = scroll.magnification
         let d = NSPoint(x: (event.locationInWindow.x - start.x) / mag, y: (event.locationInWindow.y - start.y) / mag)
         scroll.contentView.scroll(to: NSPoint(x: origin.x - d.x, y: origin.y + d.y))
@@ -1116,31 +1224,45 @@ final class GridView: NSView {
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { true }
 
+    private var cachedSize = NSSize.zero
+    private var cachedStep: CGFloat = 0
+    private var major: [NSRect] = []
+    private var minor: [NSRect] = []
+
     override func draw(_ dirtyRect: NSRect) {
         Theme.canvas.setFill()
         dirtyRect.fill()
-        guard let scroll else { return }
+        guard let scroll, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let mag = scroll.magnification
         let origin = scroll.contentView.bounds.origin
         var step = CanvasStyle.grid * mag
         while step < 12 { step *= 2 }
-        let ox = -(origin.x * mag).truncatingRemainder(dividingBy: step)
-        let oy = -(origin.y * mag).truncatingRemainder(dividingBy: step)
-        let size: CGFloat = 1.6
-        var rects: [NSRect] = []
-        rects.reserveCapacity(Int((bounds.width / step + 2) * (bounds.height / step + 2)))
-        var y = oy - step
-        while y < bounds.maxY + step {
-            var x = ox - step
-            while x < bounds.maxX + step {
-                rects.append(NSRect(x: x - size / 2, y: y - size / 2, width: size, height: size))
-                x += step
+        // Durante a rolagem basta deslocar a grade. Só o zoom e o tamanho mudam os pontos.
+        if step != cachedStep || bounds.size != cachedSize {
+            cachedSize = bounds.size
+            cachedStep = step
+            major.removeAll(keepingCapacity: true)
+            minor.removeAll(keepingCapacity: true)
+            let size: CGFloat = 1.6
+            for row in -2...Int(bounds.height / step) + 3 {
+                for column in -2...Int(bounds.width / step) + 3 {
+                    let dot = NSRect(x: CGFloat(column) * step - size / 2, y: CGFloat(row) * step - size / 2,
+                                     width: size, height: size)
+                    if row.isMultiple(of: 2) && column.isMultiple(of: 2) { major.append(dot) }
+                    else { minor.append(dot) }
+                }
             }
-            y += step
         }
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.translateBy(x: -(origin.x * mag).truncatingRemainder(dividingBy: 2 * step),
+                        y: -(origin.y * mag).truncatingRemainder(dividingBy: 2 * step))
+        // Antes da troca de densidade, os pontos intermediários desaparecem gradualmente.
+        let fade = min(1, (step - 12) / 8)
         ctx.setFillColor(NSColor(white: 1, alpha: 0.09).cgColor)
-        ctx.fill(rects)
+        ctx.fill(major)
+        ctx.setAlpha(fade * fade * (3 - 2 * fade))
+        ctx.fill(minor)
     }
 }
 
@@ -1226,7 +1348,7 @@ final class PortView: NSView {
 // MARK: - Cabeçalho da área do dot
 
 final class GroupHeader: NSView {
-    var onAdd: (() -> Void)?
+    var onAdd: ((SessionTool) -> Void)?
     private let chip = CALayer()
     private let name = NSTextField(labelWithString: "")
     private let count = NSTextField(labelWithString: "")
@@ -1243,7 +1365,10 @@ final class GroupHeader: NSView {
         name.textColor = NSColor(white: 1, alpha: 0.9)
         count.font = NSFont.systemFont(ofSize: 12)
         count.textColor = Theme.textSecondary
-        add.action = { [weak self] in self?.onAdd?() }
+        add.action = { [weak self] in
+            guard let self, let onAdd = self.onAdd else { return }
+            SessionTool.choose(at: self.add, action: onAdd)
+        }
         addSubview(name); addSubview(count); addSubview(add)
     }
 
@@ -1282,6 +1407,7 @@ final class SessionCard: CanvasCard {
     private let container = FlippedView()
     private let header = CardHeader()
     private let chip = CALayer()
+    private let toolLabel: NSTextField
     private let handleLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")
     private let linkButton = HeaderButton(symbol: "link", label: "Conectar a outra sessão")
@@ -1307,6 +1433,7 @@ final class SessionCard: CanvasCard {
 
     init(session: Session) {
         self.session = session
+        toolLabel = session.tool.label()
         super.init(frame: NSRect(origin: .zero, size: CanvasStyle.cardSize))
         wantsLayer = true
         layer?.shadowColor = NSColor.black.cgColor
@@ -1339,6 +1466,8 @@ final class SessionCard: CanvasCard {
         titleLabel.font = NSFont.systemFont(ofSize: 12)
         titleLabel.textColor = Theme.textSecondary
         titleLabel.lineBreakMode = .byTruncatingTail
+        header.addSubview(toolLabel)
+        handleLabel.lineBreakMode = .byTruncatingMiddle
         header.addSubview(handleLabel)
         header.addSubview(titleLabel)
         linkButton.action = { [weak self] in
@@ -1382,7 +1511,7 @@ final class SessionCard: CanvasCard {
     func update(dot: Dot, number: Int, focused: Bool, linkedTo: [String]) {
         self.focused = focused
         shield.isHidden = focused
-        chip.backgroundColor = Theme.accent(for: dot.name).cgColor
+        chip.backgroundColor = session.tool.color.cgColor
         if accent != Theme.accent(for: dot.name) { accent = Theme.accent(for: dot.name); shownActivity = nil }
         applyActivity(animated: false)
         handleLabel.stringValue = session.handle
@@ -1404,7 +1533,12 @@ final class SessionCard: CanvasCard {
         chip.frame = CGRect(x: 14, y: (hh - 10) / 2, width: 10, height: 10)
         CATransaction.commit()
         handleLabel.sizeToFit()
-        handleLabel.frame.origin = NSPoint(x: 32, y: (hh - handleLabel.frame.height) / 2)
+        toolLabel.frame.origin = NSPoint(x: 31, y: (hh - toolLabel.frame.height) / 2)
+        let hx = toolLabel.frame.maxX + 8
+        stateLabel.sizeToFit()
+        let reserved = stateLabel.isHidden ? 0 : stateLabel.frame.width + 25
+        handleLabel.frame = NSRect(x: hx, y: (hh - handleLabel.frame.height) / 2,
+                                   width: max(0, min(handleLabel.frame.width, w - hx - 96 - reserved)), height: handleLabel.frame.height)
         // Expandir fica no canto; fechar fica longe dele, para um não ser clicado no lugar do outro.
         expandButton.frame = NSRect(x: w - 32, y: (hh - 26) / 2, width: 26, height: 26)
         linkButton.frame = NSRect(x: w - 60, y: (hh - 26) / 2, width: 26, height: 26)

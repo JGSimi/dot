@@ -5,7 +5,7 @@ final class EmptyStateView: NSView {
     var onOpen: (() -> Void)?
     var onOpenRecent: ((URL) -> Void)?
     private let title = NSTextField(labelWithString: "Nenhum projeto aberto")
-    private let text = NSTextField(wrappingLabelWithString: "Escolha a pasta de um projeto para conversar com o Claude Code nela. Cada pasta vira um dot na lateral.")
+    private let text = NSTextField(wrappingLabelWithString: "Escolha a pasta de um projeto para trabalhar com Claude ou Codex. Cada pasta vira um dot na lateral.")
     private let openButton = TextButton(symbol: "folder.badge.plus", title: "Abrir projeto")
     private var recentButton: TextButton?
 

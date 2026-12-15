@@ -11,14 +11,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Brain.prepare()
         SessionStatus.prepare()
         ClaudeStatusLine.prepare()
-        openWindow(directories: Settings.initialDirectories())
+        openWindow(sessions: Settings.initialSessions())
         NSApp.activate(ignoringOtherApps: true)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    func openWindow(directories: [URL]) {
-        let controller = MainWindowController(directories: directories)
+    func openWindow(sessions: [SessionLocation]) {
+        let controller = MainWindowController(sessions: sessions)
         controller.onClose = { [weak self, weak controller] in
             self?.windows.removeAll { $0 === controller }
         }
@@ -29,6 +29,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Só é chamado quando não há janela aberta (senão a janela atende primeiro).
     @objc func newDot(_ sender: Any?) {
         guard let url = FolderPicker.choose(startingAt: nil) else { return }
-        openWindow(directories: [url])
+        openWindow(sessions: [SessionLocation(directory: url)])
     }
 }
