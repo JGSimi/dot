@@ -4,13 +4,13 @@
     <title>Dot</title>
     <link>https://jgsimi.github.io/dot/appcast.xml</link>
     <item>
-      <title>Dot 0.2.0</title>
-      <pubDate>Mon, 14 Dec 2026 20:40:02 +0000</pubDate>
-      <sparkle:version>7</sparkle:version>
-      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+      <title>Dot 0.3.0</title>
+      <pubDate>Tue, 15 Dec 2026 04:17:59 +0000</pubDate>
+      <sparkle:version>10</sparkle:version>
+      <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[Abre no canvas, com botão para expandir a sessão (⌘E). Anéis de uso do plano do Claude Code e do Codex na lateral. Estado de cada sessão no cartão (trabalhando, pronta, precisa de você). A ligação entre sessões acende quando uma manda mensagem para a outra. Atualização automática: a partir desta versão o Dot se atualiza sozinho.]]></description>
-      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.2.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="SxnDkOAv70gIcKT1pS/r6tdQ+SQKY6FADEnpF6JqQavqihRlTo5UC+kaW02dzw9LI0laMTezquVZJmeuLElxBQ==" length="6746017" />
+      <description><![CDATA[Agora você pode abrir sessões do Claude e do Codex no mesmo projeto e conectá-las no canvas. Claude aparece em laranja e Codex em azul. A navegação ganhou zoom no ponteiro, rolagem mais suave e resposta tátil opcional no trackpad ao alinhar cartões e chegar a 100% de zoom.]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.3.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="OgtYz3uPZzRR2VNxj2JOQw+fF5WYLfDEEJ4/eKQNM9pGE1y38PAIkPLOL8k/qn15Sz0ahueYMX8F0jfZcDg5Dg==" length="6830394" />
     </item>
   </channel>
 </rss>
