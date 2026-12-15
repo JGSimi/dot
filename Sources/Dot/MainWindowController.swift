@@ -1,7 +1,38 @@
 import AppKit
 import SwiftTerm
 
-/// Janela sem barra de título: lateral com os dots à esquerda, terminal da sessão atual à direita.
+/// Durante a digitação o SwiftTerm precisa continuar consumindo as mudanças do PTY
+/// mesmo se o macOS reportar a janela como encoberta. Só o terminal com foco fica ativo.
+final class TerminalWindow: NSWindow {
+    private weak var activeTerminal: DotTerminalView?
+
+    @discardableResult
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let accepted = super.makeFirstResponder(responder)
+        if accepted && isKeyWindow { render(firstResponder as? DotTerminalView) }
+        return accepted
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        render(firstResponder as? DotTerminalView)
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        render(nil)
+    }
+
+    private func render(_ active: DotTerminalView?) {
+        guard active !== activeTerminal else { return }
+        activeTerminal?.suspendsRenderingWhenNotVisible = true
+        activeTerminal = active
+        active?.suspendsRenderingWhenNotVisible = false
+        active?.requestRedraw()
+    }
+}
+
+/// Janela sem barra de título com os dots à esquerda e o terminal à direita.
 final class MainWindowController: NSWindowController, NSWindowDelegate, WorkflowHost, BrainHost {
     private(set) var dots: [Dot] = []
     private(set) var currentDot: Dot?
@@ -36,7 +67,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     private var started = false
 
     init(sessions: [SessionLocation]) {
-        let window = NSWindow(
+        let window = TerminalWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
@@ -137,8 +168,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         installKeyMonitor()
 
         // Uma entrada por sessão: pastas repetidas viram várias sessões no mesmo dot.
-        for location in sessions { addSession(directory: location.directory, tool: location.tool, select: false) }
-        if let first = dots.first { select(first) }
+        var selected: Dot?
+        for location in sessions {
+            addSession(directory: location.directory, tool: location.tool, restoring: location)
+            if location.selected { selected = dot(for: location.directory) }
+        }
+        if let first = selected ?? dots.first { select(first) }
         layoutPanels(animated: false)
         _ = UsageMonitor.shared
         let args = CommandLine.arguments
@@ -324,13 +359,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     }
 
     /// Cria uma sessão na pasta, no dot dela (criando o dot se preciso).
-    private func addSession(directory: URL, tool: SessionTool = .claude, select shouldSelect: Bool = true) {
+    private func addSession(directory: URL, tool: SessionTool = .claude, restoring location: SessionLocation? = nil, picker: Bool = false) {
         let dot = self.dot(for: directory) ?? {
             let d = Dot(directory: directory)
             dots.append(d)
             return d
         }()
-        let s = Session(directory: directory, handle: makeHandle(for: dot), tool: tool)
+        let handle = location?.handle.flatMap { candidate in
+            !candidate.isEmpty && !candidate.contains("/") && !dots.flatMap(\.sessions).contains { $0.handle == candidate }
+                ? candidate : nil
+        }
+        let s = Session(directory: directory, handle: handle ?? makeHandle(for: dot), tool: tool)
+        s.canvasFrame = location?.frame
         let t = s.terminal
         t.frame = NSRect(x: 12, y: 8, width: content.bounds.width - 18,
                          height: content.bounds.height - 8 - SessionBarView.height)
@@ -338,7 +378,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         t.isHidden = true
         content.addSubview(t, positioned: .below, relativeTo: hud)
 
-        s.onChange = { [weak self] _ in self?.refresh() }
+        s.onChange = { [weak self] session in
+            self?.workflow?.canvas.titleChanged(session)
+            self?.sessionBar.titleChanged(session)
+        }
+        s.onIdentity = { [weak self] session, clientReplaced in
+            guard let self, !self.closing else { return }
+            if clientReplaced {
+                // Não entregar ao novo cliente mensagens destinadas ao anterior.
+                for link in self.connections where link.involves(session) {
+                    self.disconnect(link.a, link.b, notify: false)
+                }
+                self.refresh()
+            }
+            self.save()
+        }
         s.terminal.onClick = { [weak self, weak s] in
             guard let self, let s, s !== self.currentSession else { return }
             self.workflowFocus(s)
@@ -355,20 +409,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         }
         s.onAttention = { [weak self] s in
             guard let self else { return }
-            if s !== self.currentSession || !(self.window?.isKeyWindow ?? false) { s.needsAttention = true }
             if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
-            self.refresh()
+            guard !s.needsAttention, s !== self.currentSession || self.window?.isKeyWindow != true else { return }
+            s.needsAttention = true
+            self.sidebar.reload(dots: self.dots, current: self.currentDot)
+            self.sessionBar.titleChanged(s)
         }
         dot.sessions.append(s)
-        if dot.current == nil { dot.current = s }
-        s.start()
-        if shouldSelect {
+        if dot.current == nil || location?.selected == true { dot.current = s }
+        s.start(conversation: location?.conversation, picker: location?.picker ?? picker)
+        if location == nil {
             workflow?.canvas.focusPage(nil)
             workflow?.canvas.clearNothingFocused()
             select(s, in: dot, feedback: true)
             workflow?.reveal(s)
-        } else { refresh() }
-        save()
+        }
         // Saindo da tela vazia: volta para o canvas, a vista padrão.
         if started && dots.count == 1 && dot.sessions.count == 1 && !isWorkflow && !isBrain { enterWorkflow() }
     }
@@ -489,7 +544,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     }
 
     private func save() {
-        Settings.openSessions = dots.flatMap { d in d.sessions.map { SessionLocation(directory: d.directory, tool: $0.tool) } }
+        Settings.openSessions = dots.flatMap { dot in
+            dot.sessions.map { session in
+                SessionLocation(directory: dot.directory, tool: session.tool, conversation: session.conversation,
+                                handle: session.handle, frame: session.canvasFrame, selected: session === currentSession,
+                                picker: session.picker)
+            }
+        }
         if let d = currentDot { Settings.lastDirectory = d.directory }
     }
 
@@ -503,9 +564,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     @objc func newSession(_ sender: Any?) { createSession(.claude) }
     @objc func newCodexSession(_ sender: Any?) { createSession(.codex) }
 
-    private func createSession(_ tool: SessionTool) {
+    @objc func resumeClaude(_ sender: Any?) { createSession(.claude, picker: true) }
+    @objc func resumeCodex(_ sender: Any?) { createSession(.codex, picker: true) }
+
+    private func createSession(_ tool: SessionTool, picker: Bool = false) {
         guard let directory = currentDot?.directory ?? FolderPicker.choose(startingAt: nil) else { return }
-        addSession(directory: directory, tool: tool)
+        addSession(directory: directory, tool: tool, picker: picker)
     }
 
     @objc func closeSession(_ sender: Any?) {
@@ -774,11 +838,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         connections.append(Connection(a: a, b: b))
         for (me, other) in [(a, b), (b, a)] {
             writeScreen(of: other)
-            let method = me.tool == .claude && other.tool == .claude
-                ? "Use ListAgents e SendMessage para conversar com ela."
-                : "Use a ferramenta MCP dot_send do servidor dot com to=\"\(other.handle)\" e message com o texto. Não use SendMessage para esta ligação."
             let msg = "[Dot] Você é \(me.handle). Conectei você à sessão \(other.tool.name) \"\(other.handle)\" (pasta \(other.directory.path)). "
-                + method + " Colaborem dentro da tarefa do usuário, sem ampliar permissões. "
+                + "Para responder, " + me.sendInstructions(to: other) + " Colaborem dentro da tarefa do usuário, sem ampliar permissões. "
                 + "Para ver a tela atual dela, leia \(Self.screenFile(for: other).path) (atualizada a cada 2 segundos). "
                 + "Agora só responda aqui \"Conectada a \(other.handle)\" e aguarde, sem enviar mensagens."
             enqueueNotice(msg, to: me, peer: other)
@@ -822,7 +883,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                 s.terminal.submitPrompt(s.pendingNotices.removeFirst().text)
             }
         }
-        refresh()
+        workflow?.canvas.updateWires()
     }
 
     /// Pasta das telas espelhadas: privada (0700) e limpa a cada abertura do app.
@@ -900,7 +961,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     // MARK: - NSWindowDelegate
 
+    func saveForTermination() {
+        guard !closing else { return }
+        save()
+    }
+
     func windowWillClose(_ notification: Notification) {
+        saveForTermination()
         closing = true  // mantém a lista salva para reabrir tudo no próximo lançamento
         if let m = keyMonitor { NSEvent.removeMonitor(m) }
         screenTimer?.invalidate()
@@ -909,11 +976,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        if let s = currentSession {
+        if let s = currentSession, s.needsAttention {
             s.needsAttention = false
-            window?.makeFirstResponder(s.terminal)
+            sidebar.reload(dots: dots, current: currentDot)
+            sessionBar.titleChanged(s)
         }
-        refresh()
         sidebar.windowKeyChanged()
     }
 

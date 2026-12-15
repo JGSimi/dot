@@ -14,23 +14,34 @@ enum Settings {
         set { UserDefaults.standard.set(newValue?.path, forKey: "lastDirectory") }
     }
 
-    /// Preserva a ordem e a ferramenta mesmo quando várias sessões usam a mesma pasta.
+    /// Um único registro por cartão. Duas conversas na mesma pasta nunca disputam o "último" histórico.
     static var openSessions: [SessionLocation] {
-        get {
-            let defaults = UserDefaults.standard
+        get { sessions(in: .standard) }
+        set { save(newValue, in: .standard) }
+    }
+
+    static func sessions(in defaults: UserDefaults) -> [SessionLocation] {
+        let locations: [SessionLocation]
+        if let data = defaults.data(forKey: "sessionWorkspace"),
+           let saved = try? PropertyListDecoder().decode([SessionLocation].self, from: data) {
+            locations = saved
+        } else {
             let paths = defaults.stringArray(forKey: "openDirectories") ?? []
             let tools = defaults.stringArray(forKey: "openSessionTools") ?? []
-            return paths.enumerated().compactMap { i, path in
-                var isDir: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return nil }
+            locations = paths.enumerated().map { i, path in
                 let tool = tools.indices.contains(i) ? SessionTool(rawValue: tools[i]) : nil
                 return SessionLocation(directory: URL(fileURLWithPath: path, isDirectory: true), tool: tool ?? .claude)
             }
         }
-        set {
-            UserDefaults.standard.set(newValue.map { $0.directory.path }, forKey: "openDirectories")
-            UserDefaults.standard.set(newValue.map { $0.tool.rawValue }, forKey: "openSessionTools")
+        return locations.filter {
+            var directory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: $0.directory.path, isDirectory: &directory) && directory.boolValue
         }
+    }
+
+    static func save(_ locations: [SessionLocation], in defaults: UserDefaults) {
+        guard let data = try? PropertyListEncoder().encode(locations) else { return }
+        defaults.set(data, forKey: "sessionWorkspace")
     }
 
     static func initialSessions() -> [SessionLocation] {

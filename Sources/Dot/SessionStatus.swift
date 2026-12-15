@@ -159,12 +159,13 @@ final class SessionStatusWatcher {
             }
             guard let raw = try? String(contentsOf: url, encoding: .utf8),
                   let state = SessionActivity(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines)) else { continue }
+            guard s.tool == .claude else { continue }
             seen.insert(name)
             if known[name] != state { known[name] = state; s.setActivity(state) }
         }
         for id in known.keys where !seen.contains(id) {
             known[id] = nil
-            sessions[id]?.session?.setActivity(.idle)
+            if let s = sessions[id]?.session, s.tool == .claude { s.setActivity(.idle) }
         }
     }
 

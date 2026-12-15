@@ -87,12 +87,13 @@ extension DotTerminalView {
     /// Texto atual da tela (com um pouco do histórico), para a sessão conectada "ver" esta.
     /// Não mexe se o usuário estiver com algo selecionado.
     func screenText(maxLines: Int = 160) -> String? {
-        if getSelection() != nil { return nil }
-        selectAll()
-        let all = getSelection()
-        selectNone()
-        guard let all else { return nil }
-        var lines = all.components(separatedBy: "\n").map { $0.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) }
+        guard !selectionActive, maxLines > 0,
+              let screen = terminalContentSnapshot(region: .history(maximumScrollbackRows: maxLines)) else { return nil }
+        var lines = screen.rows.map { row in
+            var line = row.text
+            while line.last?.isWhitespace == true { line.removeLast() }
+            return line
+        }
         while let last = lines.last, last.isEmpty { lines.removeLast() }
         return lines.suffix(maxLines).joined(separator: "\n")
     }
@@ -104,11 +105,15 @@ extension DotTerminalView {
         let rows = screen.rows
         let symbol = tool == .codex ? "›" : "❯"
         guard let i = rows.lastIndex(where: { $0.text.hasPrefix(symbol) }),
-              i > 0, i + 1 < rows.count, i >= rows.count - 8,
-              rows[i - 1].text.contains("───"), rows[i + 1].text.contains("───") else { return false }
+              i > 0, i + 1 < rows.count, i >= rows.count - 8 else { return false }
+        let ruled = rows[i - 1].text.contains("───") && rows[i + 1].text.contains("───")
         if tool == .codex {
-            guard screen.cursorRow == rows[i].absoluteRow, screen.cursorColumn == 2 else { return false }
-        }
+            // Em terminais com cor de fundo o Codex usa espaço, sem as duas linhas.
+            let plain = rows[i - 1].text.trimmingCharacters(in: .whitespaces).isEmpty
+                && rows[i + 1].text.trimmingCharacters(in: .whitespaces).isEmpty
+            guard screen.cursorRow == rows[i].absoluteRow, screen.cursorColumn == 2,
+                  ruled || (plain && rows[i].cells.first?.attribute.style.contains(.bold) == true) else { return false }
+        } else if !ruled { return false }
         // Ambos usam sugestões esmaecidas. Mesmo com o cursor no início, o texto digitado fica protegido.
         let content = rows[i].cells.dropFirst()
         guard content.allSatisfy({ $0.isBlank || $0.text == " " || $0.attribute.style.contains(.dim) }) else { return false }

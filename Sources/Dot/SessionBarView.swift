@@ -43,6 +43,12 @@ final class SessionBarView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    func titleChanged(_ session: Session) {
+        guard !isHidden, let index = pills.firstIndex(where: { $0.session === session }) else { return }
+        pills[index].update(session: session, number: index + 1, active: session === activeSession)
+        needsLayout = true
+    }
+
     func reload(dot: Dot?) {
         dotLabel.stringValue = dot?.name ?? ""
         if activeSession !== dot?.current {

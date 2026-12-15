@@ -10,11 +10,12 @@ enum Shell {
         return "/bin/zsh"
     }
 
+    static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+
     /// As opções de MCP são locais ao processo. Não muda as configurações dos clientes.
-    static func sessionCommand(tool: SessionTool, name: String, port: String) -> (executable: String, args: [String], execName: String) {
+    static func sessionCommand(tool: SessionTool, name: String, port: String, conversation: UUID? = nil, picker: Bool = false) -> (executable: String, args: [String], execName: String) {
         let shell = userShell
         let loginName = "-" + (shell as NSString).lastPathComponent
-        func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         let binary = Bundle.main.executableURL!.path
         let arguments = ["--dot-mcp", port]
         let brain = quote(Brain.root.path)
@@ -36,10 +37,12 @@ enum Shell {
                 return String(decoding: try! encoder.encode(value), as: UTF8.self)
             }
             let config = "mcp_servers.dot={command=\(toml(binary)),args=\(toml(arguments))}"
-            command = "codex --add-dir \(brain) -c \(quote(config))"
+            command = "codex --no-daemon --add-dir \(brain) -c \(quote(config))"
         }
+        let resume = tool == .claude ? " --resume" : " resume"
+        let suffix = conversation.map { resume + " " + $0.uuidString.lowercased() } ?? (picker ? resume : "")
         let script = """
-        \(command)
+        \(command)\(suffix)
         printf '\\n\\033[2m[\(tool.name) encerrou. Shell aberto nesta pasta.]\\033[0m\\n'
         exec \(quote(shell)) -l
         """

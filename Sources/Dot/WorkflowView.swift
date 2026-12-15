@@ -6,6 +6,16 @@ struct Connection {
     let b: Session
     func involves(_ s: Session) -> Bool { a === s || b === s }
     func other(_ s: Session) -> Session { a === s ? b : a }
+    @MainActor var waitingLabel: String? {
+        let pending = [a, b].filter { session in
+            session.pendingNotices.contains { $0.peerID == other(session).statusID }
+        }
+        guard let first = pending.first else { return nil }
+        if pending.count == 2 { return "Aguardando as duas sessões" }
+        let name = a.tool == b.tool ? first.handle : first.tool.name
+        return "Aguardando " + name
+    }
+
     func same(_ x: Session, _ y: Session) -> Bool { (a === x && b === y) || (a === y && b === x) }
 }
 
@@ -971,7 +981,7 @@ final class WorkflowCanvas: NSView {
         return (path, p1, p2, mid)
     }
 
-    private func updateWires() {
+    func updateWires() {
         updateSelectRing()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -989,20 +999,19 @@ final class WorkflowCanvas: NSView {
             }
             let c = connections[i]
             let hot = i == hoverConnection
-            let pending = c.a.pendingNotices.contains { $0.peerID == c.b.statusID }
-                || c.b.pendingNotices.contains { $0.peerID == c.a.statusID }
+            let waiting = c.waitingLabel
             let color = hot ? CanvasStyle.blue.cgColor : NSColor(white: 1, alpha: 0.55).cgColor
             let s = wireShapes[i], e = wireEnds[i], pill = wirePills[i]
             s.isHidden = false; e.isHidden = false; pill.isHidden = false
             s.path = g.path
             s.strokeColor = color
             s.lineWidth = hot ? 3 : 2.5
-            s.lineDashPattern = pending ? [6, 6] : nil
+            s.lineDashPattern = waiting != nil ? [6, 6] : nil
             let ends = CGMutablePath()
             for p in [g.p1, g.p2] { ends.addEllipse(in: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)) }
             e.path = ends
             e.fillColor = color
-            pill.set(text: hot ? "Desconectar" : (pending ? "Avisando…" : "Conectadas"), hot: hot)
+            pill.set(text: hot ? "Desconectar" : (waiting ?? "Conectadas"), hot: hot)
             pill.setFrameOrigin(NSPoint(x: g.mid.x - pill.frame.width / 2, y: g.mid.y - pill.frame.height / 2))
         }
         // Ligação sendo feita.
@@ -1037,6 +1046,8 @@ final class WorkflowCanvas: NSView {
     // MARK: Estado das sessões
 
     /// O hook avisou que a sessão mudou de estado: só o cartão dela se redesenha.
+    func titleChanged(_ s: Session) { cards[ObjectIdentifier(s)]?.updateTitle() }
+
     func activityChanged(_ s: Session) { cards[ObjectIdentifier(s)]?.applyActivity(animated: true) }
 
     /// Uma sessão mandou mensagem para a outra: a ligação entre elas acende por um instante.
@@ -1427,7 +1438,6 @@ final class SessionCard: CanvasCard {
         canvas?.focusPage(nil)
         canvas?.clearNothingFocused()
         canvas?.workflow?.host?.workflowFocus(session)
-        canvas?.workflow?.reload()
     }
     override func frameDidChange() { session.canvasFrame = frame }
 
@@ -1497,7 +1507,9 @@ final class SessionCard: CanvasCard {
 
     func adoptTerminal() {
         let t = session.terminal
-        if t.superview !== body { t.removeFromSuperview(); body.addSubview(t) }
+        guard t.superview !== body else { return }
+        t.removeFromSuperview()
+        body.addSubview(t)
         t.isHidden = false
         t.alphaValue = 1
         t.autoresizingMask = [.width, .height]
@@ -1508,6 +1520,11 @@ final class SessionCard: CanvasCard {
         if session.terminal.superview === body { session.terminal.removeFromSuperview() }
     }
 
+    func updateTitle() {
+        let text = session.taskTitle ?? ""
+        if titleLabel.stringValue != text { titleLabel.stringValue = text }
+    }
+
     func update(dot: Dot, number: Int, focused: Bool, linkedTo: [String]) {
         self.focused = focused
         shield.isHidden = focused
@@ -1515,7 +1532,10 @@ final class SessionCard: CanvasCard {
         if accent != Theme.accent(for: dot.name) { accent = Theme.accent(for: dot.name); shownActivity = nil }
         applyActivity(animated: false)
         handleLabel.stringValue = session.handle
-        titleLabel.stringValue = session.taskTitle ?? ""
+        toolLabel.stringValue = session.tool.name
+        toolLabel.textColor = session.tool.color
+        toolLabel.sizeToFit()
+        updateTitle()
         container.layer?.borderColor = focused ? CanvasStyle.blue.cgColor : NSColor(white: 1, alpha: 0.08).cgColor
         container.layer?.borderWidth = focused ? 2 : 1
         layer?.shadowOpacity = focused ? 0.5 : 0.3
@@ -1557,7 +1577,9 @@ final class SessionCard: CanvasCard {
         titleLabel.frame = NSRect(x: tx, y: (hh - titleLabel.frame.height) / 2,
                                   width: max(0, closeButton.frame.minX - 8 - tx), height: titleLabel.frame.height)
         body.frame = NSRect(x: 0, y: hh, width: w, height: bounds.height - hh)
-        session.terminal.frame = body.bounds.insetBy(dx: 10, dy: 6)
+        // Até atribuir o mesmo tamanho invalida o buffer inteiro do SwiftTerm.
+        let terminalFrame = body.bounds.insetBy(dx: 10, dy: 6)
+        if session.terminal.frame != terminalFrame { session.terminal.frame = terminalFrame }
         shield.frame = body.frame
         resizer.frame = NSRect(x: w - 20, y: bounds.height - 20, width: 20, height: 20)
     }

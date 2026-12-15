@@ -22,6 +22,10 @@ enum MainMenu {
         codex.keyEquivalentModifierMask = [.command, .shift]
         SessionTool.claude.style(claude)
         SessionTool.codex.style(codex)
+        let resume = NSMenu(title: "Retomar conversa")
+        SessionTool.claude.style(resume.addItem(withTitle: "Retomar com Claude…", action: #selector(MainWindowController.resumeClaude(_:)), keyEquivalent: ""))
+        SessionTool.codex.style(resume.addItem(withTitle: "Retomar com Codex…", action: #selector(MainWindowController.resumeCodex(_:)), keyEquivalent: ""))
+        file.addItem(withTitle: resume.title, action: nil, keyEquivalent: "").submenu = resume
         file.addItem(withTitle: "Novo dot…", action: #selector(MainWindowController.newDot(_:)), keyEquivalent: "n")
         let openAlt = file.addItem(withTitle: "Novo dot…", action: #selector(MainWindowController.newDot(_:)), keyEquivalent: "o")
         openAlt.allowsKeyEquivalentWhenHidden = true
