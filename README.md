@@ -9,7 +9,8 @@ Terminal nativo de macOS para trabalhar com [Claude Code](https://claude.com/cla
 ## O que ele faz
 
 - **Dots e sessões.** Cada pasta de projeto é um dot na lateral. Abra Claude em laranja (`⌘T`) ou Codex em azul (`⇧⌘T`).
-  O Dot lembra a ferramenta de cada sessão ao reabrir. `⌘1…9` troca de sessão, `⌃1…9` troca de dot.
+  A cor acompanha a ferramenta que está rodando, mesmo quando você troca pelo shell.
+  `⌘1…9` troca de sessão, `⌃1…9` troca de dot.
 - **Arquivos à mão.** Explorador próprio (`⌘B`), arrastar arquivo para o terminal escreve `@caminho` no prompt,
   clique duplo abre a pré-visualização ao lado.
 - **Modo workflow** (`⌘E`). Canvas infinito com todas as sessões. Conecte duas sessões arrastando um ponto azul
@@ -19,15 +20,28 @@ Terminal nativo de macOS para trabalhar com [Claude Code](https://claude.com/cla
 - **Brain** (`⌘J`). Memória compartilhada por todas as sessões: notas em Markdown em `~/.dot/brain`,
   vistas como uma teia e editáveis no próprio app.
 
+## Retomar conversas
+
+Ao abrir de novo, o Dot restaura os cartões e pede a cada ferramenta que retome a conversa pelo identificador
+salvo. Isso permite trabalhar com várias conversas na mesma pasta. Para preservar a associação entre o cartão
+e o histórico, o Dot inicia o Codex com `--no-daemon`.
+
+Para recuperar uma conversa de versões anteriores, selecione o projeto e abra **Arquivo → Retomar conversa**.
+Escolha Claude ou Codex e selecione a conversa no histórico da ferramenta. Se você trocar de cliente pelo
+shell e o Dot não conseguir identificar a conversa, esse seletor aparece ao reabrir o cartão.
+
 ## Conectar Claude e Codex
 
 Clique em **Nova sessão** no canvas ou em **+** na barra de sessões e escolha a ferramenta.
 Depois de ligar os cartões, peça a uma sessão que envie uma pergunta à outra. A linha acende na cor de quem enviou.
 O Dot aguarda o prompt ficar livre para entregar mensagens e compartilha a tela de texto entre sessões conectadas.
+A linha mostra qual sessão ainda precisa receber o aviso. A outra pode recebê-lo assim que estiver livre.
 Clique na linha e escolha **Desconectar** para encerrar a ligação e descartar os envios pendentes.
 
 Duas sessões Claude usam o envio nativo. Ligações com Codex usam a ferramenta MCP local `dot_send`,
-configurada só nos processos iniciados pelo Dot. Os clientes podem pedir autorização para usá-la.
+configurada só nos processos iniciados pelo Dot. Se você trocar de cliente pelo shell, conecte os cartões de novo.
+O cliente aberto pelo shell recebe um comando local para enviar mensagens pela mesma conexão.
+Os clientes podem pedir autorização para fazer o envio.
 
 ## Navegar no canvas
 

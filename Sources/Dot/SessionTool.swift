@@ -1,6 +1,6 @@
 import AppKit
 
-enum SessionTool: String, CaseIterable {
+enum SessionTool: String, CaseIterable, Codable {
     case claude, codex
 
     var name: String { self == .claude ? "Claude" : "Codex" }
@@ -38,7 +38,12 @@ enum SessionTool: String, CaseIterable {
     }
 }
 
-struct SessionLocation {
+struct SessionLocation: Codable, Equatable {
     let directory: URL
     var tool: SessionTool = .claude
+    var conversation: UUID?
+    var handle: String?
+    var frame: NSRect?
+    var selected = false
+    var picker = false
 }

@@ -4,7 +4,14 @@ import SwiftTerm
 /// Uma sessão = um terminal rodando o Claude ou o Codex numa pasta.
 final class Session: NSObject, LocalProcessTerminalViewDelegate {
     let directory: URL
-    let tool: SessionTool
+    private(set) var tool: SessionTool
+    private(set) var conversation: UUID?
+    private(set) var picker = false
+    private var clientPID: pid_t?
+    private(set) var openedFromShell = false
+    private var monitor: DispatchSourceTimer?
+    private static let processQueue = DispatchQueue(label: "dev.joao.dot.session", qos: .utility)
+    var onIdentity: ((Session, Bool) -> Void)?
     let terminal: DotTerminalView
     /// Nome fixo da sessão (`claude --name`), o mesmo que as outras sessões veem para mandar mensagem.
     let handle: String
@@ -47,22 +54,21 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     }
 
     /// Chamar depois que o terminal já está na tela com o tamanho certo (o PTY nasce com esse tamanho).
-    func start() {
-        let cmd = Shell.sessionCommand(tool: tool, name: handle, port: bridge.name)
-        if tool == .claude {
-            SessionStatusWatcher.shared.register(self)
-        } else {
-            codexStatus = terminal.observeOscEvents(codes: [7501]) { [weak self] event in
-                let state = String(decoding: event.payload, as: UTF8.self).split(separator: ":").first
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, !self.exited else { return }
-                    switch state {
-                    case "state=idle": self.setActivity(self.activity == .working ? .ready : .idle)
-                    case "state=working", "state=running", "state=busy": self.setActivity(.working)
-                    case "state=waiting", "state=blocked", "state=attention": self.setActivity(.attention)
-                    case "state=clear": self.setActivity(.idle)
-                    default: break
-                    }
+    func start(conversation: UUID? = nil, picker: Bool = false) {
+        self.conversation = conversation
+        self.picker = picker
+        let cmd = Shell.sessionCommand(tool: tool, name: handle, port: bridge.name, conversation: conversation, picker: picker)
+        SessionStatusWatcher.shared.register(self)
+        codexStatus = terminal.observeOscEvents(codes: [7501]) { [weak self] event in
+            let state = String(decoding: event.payload, as: UTF8.self).split(separator: ":").first
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.exited else { return }
+                switch state {
+                case "state=idle": self.setActivity(self.activity == .working ? .ready : .idle)
+                case "state=working", "state=running", "state=busy": self.setActivity(.working)
+                case "state=waiting", "state=blocked", "state=attention": self.setActivity(.attention)
+                case "state=clear": self.setActivity(.idle)
+                default: break
                 }
             }
         }
@@ -70,6 +76,36 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
         terminal.startProcess(executable: cmd.executable, args: cmd.args,
                               environment: env, execName: cmd.execName,
                               currentDirectory: directory.path)
+        let pid = terminal.process.shellPid
+        guard pid > 0 else { return }
+        let timer = DispatchSource.makeTimerSource(queue: Self.processQueue)
+        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(900), leeway: .milliseconds(150))
+        timer.setEventHandler { [weak self] in
+            guard let client = SessionProcess.foreground(shell: pid) else { return }
+            DispatchQueue.main.async { [weak self] in self?.observe(client) }
+        }
+        monitor = timer
+        timer.resume()
+    }
+
+    func observe(_ client: SessionProcess) {
+        guard !exited else { return }
+        let changed = tool != client.tool
+        let replaced = changed || (clientPID != nil && clientPID != client.pid)
+        clientPID = client.pid
+        if replaced {
+            openedFromShell = true
+            tool = client.tool
+            conversation = nil
+            picker = true
+            setActivity(.idle)
+        }
+        guard replaced || (client.conversation != nil && conversation != client.conversation) else { return }
+        if let id = client.conversation {
+            conversation = id
+            picker = false
+        }
+        onIdentity?(self, replaced)
     }
 
     /// Nome da tarefa sem o símbolo de status nem o título padrão do cliente.
@@ -80,6 +116,7 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     }
 
     func stop() {
+        monitor?.cancel()
         bridge.close()
         SessionStatusWatcher.shared.unregister(self)
         guard !exited else { return }
@@ -98,7 +135,7 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
             SessionStatus.log("\(handle): \(activity.rawValue) -> \(new.rawValue) (\(delay))\(persist ? " pelo Dot: \(reason)" : "")")
         }
         activity = new
-        if persist { SessionStatusWatcher.shared.write(new, for: statusID) }
+        if persist && tool == .claude { SessionStatusWatcher.shared.write(new, for: statusID) }
         onActivity?(self)
     }
 
@@ -128,14 +165,18 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
 
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
+        guard title != self.title else { return }
+        let previous = taskTitle
         self.title = title
-        onChange?(self)
+        // A animação do cliente muda o prefixo a cada quadro.
+        if taskTitle != previous { onChange?(self) }
     }
 
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         exited = true
+        monitor?.cancel()
         bridge.close()
         SessionStatusWatcher.shared.unregister(self)
         setActivity(.idle)
