@@ -2,28 +2,48 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Dot</string>
-    <key>CFBundleDisplayName</key><string>Dot</string>
-    <key>CFBundleIdentifier</key><string>dev.joao.dot</string>
-    <key>CFBundleExecutable</key><string>Dot</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.3.4</string>
-    <key>CFBundleVersion</key><string>1</string>
-    <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
-    <key>NSPrincipalClass</key><string>NSApplication</string>
-    <key>NSHighResolutionCapable</key><true/>
-    <key>NSSupportsAutomaticTermination</key><false/>
-    <key>NSSupportsSuddenTermination</key><false/>
-    <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-    <key>NSMicrophoneUsageDescription</key><string>Programas rodando no terminal (como o Claude Code) podem pedir o microfone.</string>
-    <key>NSAppleEventsUsageDescription</key><string>Programas rodando no terminal podem controlar outros apps via AppleScript.</string>
-    <!-- Atualização automática (Sparkle).
-         SUFeedURL só entra no app de distribuição (release.sh); sem ela, o build de desenvolvimento não se atualiza.
-         SUPublicEDKey: chave pública do par EdDSA cuja chave privada fica no Keychain de quem lança (generate_keys). -->
-    <key>SUEnableAutomaticChecks</key><true/>
-    <key>SUAutomaticallyUpdate</key><true/>
-    <key>SUScheduledCheckInterval</key><integer>3600</integer>
-    <key>SUPublicEDKey</key><string>4tffeJua+07kkbNWTrjebxmaz2UNE2vtZuTcHXnQyUE=</string>
+	<key>CFBundleDisplayName</key>
+	<string>Dot</string>
+	<key>CFBundleExecutable</key>
+	<string>Dot</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.joao.dot</string>
+	<key>CFBundleName</key>
+	<string>Dot</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.3.5</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Programas rodando no terminal podem controlar outros apps via AppleScript.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Programas rodando no terminal (como o Claude Code) podem pedir o microfone.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSSupportsAutomaticTermination</key>
+	<false/>
+	<key>NSSupportsSuddenTermination</key>
+	<false/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUPublicEDKey</key>
+	<string>4tffeJua+07kkbNWTrjebxmaz2UNE2vtZuTcHXnQyUE=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>3600</integer>
 </dict>
 </plist>
