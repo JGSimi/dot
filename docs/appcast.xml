@@ -4,13 +4,13 @@
     <title>Dot</title>
     <link>https://jgsimi.github.io/dot/appcast.xml</link>
     <item>
-      <title>Dot 0.3.5</title>
-      <pubDate>Thu, 17 Dec 2026 16:54:11 +0000</pubDate>
-      <sparkle:version>28</sparkle:version>
-      <sparkle:shortVersionString>0.3.5</sparkle:shortVersionString>
+      <title>Dot 0.3.6</title>
+      <pubDate>Thu, 17 Dec 2026 17:13:11 +0000</pubDate>
+      <sparkle:version>32</sparkle:version>
+      <sparkle:shortVersionString>0.3.6</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[Sessões conectadas conversam pelo Dot: mensagens chegam no meio do trabalho sem gastar turno, a conversa abre clicando na linha, conexões voltam ao reabrir e as ferramentas do Dot não pedem aprovação. Cartões de sessão maiores no canvas.]]></description>
-      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.3.5/Dot.dmg" type="application/octet-stream" sparkle:edSignature="ViLMZt/zfNf/UJ4vaVJ9gUWttyyk0n/SzCDxXMUtQPJdzjx4QInvYwSiyf3tvYcszhsok8LpBr/Jt6XilN8hAw==" length="7177698" />
+      <description><![CDATA[Terminais nítidos ao afastar o zoom do canvas: o texto é desenhado no tamanho em que aparece, e o canvas fica mais leve.]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.3.6/Dot.dmg" type="application/octet-stream" sparkle:edSignature="vyvXAlhMWpVOm9z+rvAqZmdyZlR2s8vMLv6evXPzHVntSu11NtOVOl2NIY/X2YKwEfPljRlQIkNEbM761odLDw==" length="7180851" />
     </item>
   </channel>
 </rss>
