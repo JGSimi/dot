@@ -55,6 +55,23 @@ final class LinkTests: XCTestCase {
         XCTAssertNil(links[0].waitingLabel)
     }
 
+    /// Codex e cliente aberto à mão não têm os hooks do Dot: o aviso da conexão (com o jeito de responder) vai
+    /// digitado assim que o prompt fica livre, senão nunca chegaria.
+    @MainActor
+    func testWithoutDotHooksTheConnectNoticeIsTyped() {
+        let (a, b, _) = pair(.claude, .codex)
+        XCTAssertFalse(b.receivesContext)
+        let view = b.terminal
+        let row = view.terminalDimensions.rows - 3
+        view.feed(text: "\u{1b}[?2004h\u{1b}[2J\u{1b}[\(row);1H────\r\n› \r\n────\r\n\u{1b}[\(row+1);3H")
+        XCTAssertTrue(b.promptFree(now: 10))
+        Links.inform(b, about: a, Links.connectedText(b, to: a))
+        let batch = try! XCTUnwrap(b.takeTypedBatch(now: 10), "sem hooks, o aviso só chega digitado")
+        XCTAssertEqual(batch.map(\.kind), [.context])
+        XCTAssertTrue(b.pendingNotices.isEmpty)
+        XCTAssertTrue(a.receivesContext, "o Claude do Dot recebe pelo hook, sem gastar turno")
+    }
+
     @MainActor
     func testStagedNoticesWaitForTheHookNotThePrompt() {
         let (a, b, links) = pair(.claude, .claude)
@@ -90,22 +107,29 @@ final class LinkTests: XCTestCase {
                        Session.Notice(text: "[Dot] contexto", peerID: nil, kind: .context)]
         try SessionInbox.encode(notices).write(to: status.appendingPathExtension("inbox"), atomically: true, encoding: .utf8)
 
-        func run(_ event: String) throws -> Data {
+        func run(_ event: String, _ arg: String = "inbox", stdin: String = "{\"tool_name\":\"Bash\"}") throws -> Data {
             let p = Process(), out = Pipe(), input = Pipe()
             p.executableURL = URL(fileURLWithPath: "/bin/sh")
-            p.arguments = [script.path, "inbox", event]
+            p.arguments = [script.path, arg] + (event.isEmpty ? [] : [event])
             p.environment = ["DOT_STATUS_FILE": status.path, "PATH": "/usr/bin:/bin"]
             p.standardOutput = out
             p.standardInput = input
             try p.run()
-            try input.fileHandleForWriting.write(contentsOf: Data("{\"tool_name\":\"Bash\"}".utf8))
+            try input.fileHandleForWriting.write(contentsOf: Data(stdin.utf8))
             try input.fileHandleForWriting.close()
             let data = out.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
             XCTAssertEqual(p.terminationStatus, 0)
             return data
         }
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: run("PostToolUse")) as? [String: Any])
+        // Passo de um subagente: a mensagem é da sessão, fica para o próximo passo dela. Texto com "agent_id" no
+        // comando (escapado dentro de tool_input) não engana.
+        let sub = "{\"session_id\":\"s\",\"agent_id\":\"a1\",\"agent_type\":\"general-purpose\",\"tool_name\":\"Bash\"}"
+        XCTAssertTrue(try run("PostToolUse", stdin: sub).isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: status.appendingPathExtension("inbox").path))
+        let mention = "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo \\\"agent_id\\\": 1\"}}"
+        XCTAssertNotNil(try JSONSerialization.jsonObject(with: Data(mention.utf8)))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: run("PostToolUse", stdin: mention)) as? [String: Any])
         let output = try XCTUnwrap(json["hookSpecificOutput"] as? [String: Any])
         XCTAssertEqual(output["hookEventName"] as? String, "PostToolUse")
         XCTAssertEqual(output["additionalContext"] as? String, tricky + "\n\n[Dot] contexto")
@@ -120,6 +144,20 @@ final class LinkTests: XCTestCase {
         try SessionInbox.encode(notices).write(to: status.appendingPathExtension("inbox"), atomically: true, encoding: .utf8)
         XCTAssertEqual(rename(status.appendingPathExtension("inbox").path, status.appendingPathExtension("inbox").appendingPathExtension("dot").path), 0)
         XCTAssertTrue(try run("UserPromptSubmit").isEmpty)
+
+        // SendMessage para uma sessão do Dot é recusado; para qualquer outro destino (um subagente), passa.
+        try "app-1\napp-2\n".write(to: dir.appendingPathComponent("sessoes.lista"), atomically: true, encoding: .utf8)
+        func send(_ to: String) throws -> Data {
+            try run("", "guard", stdin: "{\"tool_name\":\"SendMessage\",\"tool_input\":{\"to\":\"\(to)\",\"message\":\"oi\"}}")
+        }
+        for to in ["app-2", "app-2 [abc1]"] {
+            let deny = try XCTUnwrap(JSONSerialization.jsonObject(with: send(to)) as? [String: Any])
+            let out = try XCTUnwrap(deny["hookSpecificOutput"] as? [String: Any])
+            XCTAssertEqual(out["permissionDecision"] as? String, "deny")
+            XCTAssertTrue((out["permissionDecisionReason"] as? String ?? "").contains("dot_send"))
+        }
+        XCTAssertTrue(try send("pesquisador").isEmpty)
+        XCTAssertTrue(try send("app-22").isEmpty)
     }
 
     func testHooksDeliverInboxAndToolsArePreapproved() throws {
@@ -130,6 +168,9 @@ final class LinkTests: XCTestCase {
         XCTAssertTrue(commands("PostToolUse").contains { $0.hasSuffix(" inbox PostToolUse") })
         XCTAssertTrue(commands("UserPromptSubmit").contains { $0.hasSuffix(" inbox UserPromptSubmit") })
         XCTAssertTrue(commands("PostToolUseFailure").contains { $0.hasSuffix(" inbox PostToolUseFailure") })
+        let pre = try XCTUnwrap(hooks["PreToolUse"] as? [[String: Any]])
+        XCTAssertEqual(pre.first?["matcher"] as? String, "SendMessage")
+        XCTAssertTrue(commands("PreToolUse").contains { $0.hasSuffix(" guard") })
         XCTAssertEqual(DotMCP.tools.compactMap { $0["name"] as? String }, ["dot_send", "dot_peers", "dot_screen"])
     }
 

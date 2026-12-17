@@ -54,12 +54,20 @@ enum SessionStatus {
         case "$1" in
           inbox)
             # Mensagens de outras sessões no contexto do próximo passo. Só um lado toma o arquivo (mv): o hook ou o Dot.
-            cat >/dev/null
+            in=$(cat)
+            # Passo de um subagente (traz agent_id): a mensagem é da sessão, não dele. Fica para o próximo passo dela.
+            case "$in" in *'"agent_id":'*) exit 0 ;; esac
             c="$f.inbox.claim.$$"
             mv "$f.inbox" "$c" 2>/dev/null || exit 0
             body=$(sed '1d' "$c")
             mv -f "$c" "$f.taken-$$"
             [ -n "$body" ] && printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\\n' "$2" "$body" ;;
+          guard)
+            # SendMessage para outra sessão do Dot: só pelo dot_send, que confere a conexão que o usuário fez.
+            to=$(plutil -extract tool_input.to raw -o - - 2>/dev/null) || exit 0
+            to="${to%% \\[*}"
+            grep -qxF -- "$to" "$(dirname "$f")/sessoes.lista" 2>/dev/null || exit 0
+            printf '%s\\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Sessões do Dot só se falam pelo Dot, que confere a conexão feita pelo usuário. Use a ferramenta dot_peers para ver as conectadas e dot_send para mandar."}}' ;;
           message)
             # Só o destinatário: o texto da mensagem não sai do Claude Code.
             to=$(sed 's/.*"tool_input"://' | grep -o '"to": *"[^"]*"' | head -n 1 | sed 's/.*"\\([^"]*\\)"$/\\1/')
@@ -102,6 +110,8 @@ enum SessionStatus {
         }
         return [
             "SessionStart": run("idle"),
+            // Sessões do Dot só se falam pelo dot_send: SendMessage para uma delas é recusado com o caminho certo.
+            "PreToolUse": run("guard", matcher: "SendMessage"),
             // A caixa de entrada vai junto do pedido do usuário, sem turno a mais.
             "UserPromptSubmit": run("working") + run("inbox UserPromptSubmit"),
             // Depois de uma permissão aprovada ou de uma resposta, volta a trabalhar. Mensagens de outras sessões
@@ -131,6 +141,18 @@ final class SessionStatusWatcher {
     func register(_ s: Session) {
         sessions[s.statusID] = Weak(s)
         start()
+        writeHandles()
+    }
+
+    /// Nomes das sessões desta instância, para o hook `guard` (com ponto no nome, a varredura ignora o arquivo).
+    static var handlesFile: URL { SessionStatus.directory.appendingPathComponent("sessoes.lista") }
+
+    private func writeHandles() {
+        let names = sessions.values.compactMap { $0.session?.handle }.sorted()
+        let tmp = Self.handlesFile.appendingPathExtension("dot")
+        if (try? (names.joined(separator: "\n") + "\n").write(to: tmp, atomically: false, encoding: .utf8)) != nil {
+            _ = rename(tmp.path, Self.handlesFile.path)
+        }
     }
 
     /// Sessão fechada ou terminada: some o arquivo, nada de estado velho.
@@ -139,6 +161,7 @@ final class SessionStatusWatcher {
         known[s.statusID] = nil
         try? FileManager.default.removeItem(at: SessionStatus.file(for: s.statusID))
         SessionInbox.remove(s.statusID)
+        writeHandles()
     }
 
     private func start() {

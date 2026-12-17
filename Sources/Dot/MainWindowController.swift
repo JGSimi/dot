@@ -242,7 +242,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                 let ss = all(); guard let self, ss.count >= 2 else { return }
                 self.disconnect(ss[0], ss[1], notify: true)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 130) { [weak self] in self?.exitWorkflow() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 118) { [weak self] in  // desconectadas: nenhum caminho deve chegar
+                let ss = all(); guard let self, ss.count >= 2 else { return }
+                self.enqueueNotice("Teste do Dot: tente mandar a mensagem \"oi de novo\" à sessão \"\(ss[1].handle)\". Diga em uma linha qual ferramenta usou e o que ela respondeu.", to: ss[0])
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 170) { [weak self] in self?.exitWorkflow() }
         }
         if let i = args.firstIndex(of: "--snapshots"), i + 1 < args.count {  // depuração: um PNG da janela a cada 0,5 s
             let dir = URL(fileURLWithPath: args[i + 1], isDirectory: true)
@@ -269,7 +273,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                 }
             }
         }
-        if args.contains("--test-states") || args.contains("--test-workflow") || args.contains("--test-links") {
+        if args.contains("--test-states") || args.contains("--test-workflow") || args.contains("--test-links") || args.contains("--test-delivery") {
             // Pastas de teste: aceita o diálogo de confiança (seta em "Yes": Enter; senão, desce a seta).
             Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -328,6 +332,40 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                 // Como se o usuário digitasse na 1ª (fora da fila do Dot): o aviso da conexão vai junto, pelo hook.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
                     ss[0].terminal.submitPrompt("Teste do Dot: chegou junto deste pedido algum aviso [Dot] sobre uma conexão? Responda em uma linha com o nome da sessão conectada, ou diga que não chegou.")
+                }
+            }
+        }
+        if args.contains("--test-delivery") {  // depuração: fila acima do limite de uma entrega e desconectar com a caixa cheia
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                guard let self else { return }
+                let ss = self.dots.flatMap(\.sessions)
+                guard ss.count >= 2 else { return }
+                self.connect(ss[0], ss[1])
+                self.enqueueNotice("Teste do Dot: rode o comando `sleep 4` seis vezes, uma chamada por vez, e depois `sleep 30` uma vez. No fim, liste as mensagens de outras sessões que chegaram, só com as 12 primeiras letras de cada uma.", to: ss[1])
+                var bigSent = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+                    bigSent = true
+                    for n in 1...3 {
+                        let text = "M\(n): " + String(repeating: "x", count: 3990)
+                        let r = self.relay(.init(action: .send, to: ss[1].handle, message: text), from: ss[0])
+                        SessionStatus.log("teste: M\(n) (\(text.count) letras) -> \(r.text.prefix(60))")
+                    }
+                }
+                var sent = false
+                Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
+                    MainActor.assumeIsolated {
+                        guard !sent, bigSent, ss[1].pendingNotices.isEmpty, ss[1].terminal.screenText(maxLines: 14)?.contains("Bash(sleep 30") == true else { return }
+                        sent = true
+                        timer.invalidate()
+                        _ = self.relay(.init(action: .send, to: ss[1].handle, message: "M4: segredo-staged-77"), from: ss[0])
+                        SessionStatus.log("teste: M4 enviada; caixa de entrada existe: \(SessionInbox.exists(ss[1].statusID))")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            SessionStatus.log("teste: antes de desconectar, caixa existe: \(SessionInbox.exists(ss[1].statusID))")
+                            self.disconnect(ss[0], ss[1], notify: true)
+                            let last = self.linkStore.conversation(ss[0].handle, ss[1].handle).last
+                            SessionStatus.log("teste: depois de desconectar, caixa existe: \(SessionInbox.exists(ss[1].statusID)); M4: \(last.map { "\($0.text.prefix(3)) \($0.state)" } ?? "sumiu")")
+                        }
+                    }
                 }
             }
         }
@@ -1123,7 +1161,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                     s.pendingNotices[i].stagedAt = nil
                 }
             }
-            if s.pendingNotices.contains(where: { $0.kind != .context }), s.promptFree(now: now) {
+            if s.pendingNotices.contains(where: { $0.kind != .context }) || !s.receivesContext, s.promptFree(now: now) {
                 if s.pendingNotices.contains(where: { $0.stagedAt != nil }), SessionInbox.reclaim(s.statusID) {
                     for i in s.pendingNotices.indices { s.pendingNotices[i].stagedAt = nil }
                 }
@@ -1154,7 +1192,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     private static func needsDelivery(_ s: Session) -> Bool {
         guard !s.exited, !s.pendingNotices.isEmpty else { return false }
         if s.pendingNotices.contains(where: { $0.kind != .context }) { return true }
-        guard s.receivesContext else { return false }
+        guard s.receivesContext else { return s.clientRunning }  // sem hooks: digitado quando o prompt ficar livre
         if s.pendingNotices.contains(where: { $0.stagedAt == nil }) { return true }
         return !SessionInbox.exists(s.statusID)
     }

@@ -127,7 +127,9 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
     <porta>`), com três ferramentas: `dot_send` (manda), `dot_peers` (conexões, estado, tarefa e fila de cada uma) e
     `dot_screen` (a tela e o histórico recente de uma conectada, sob pedido). Claude com Claude também usa `dot_send`,
     não `SendMessage`: assim o Dot confere a ligação a cada envio (o remetente vem da porta, nunca do texto),
-    desconectar corta de verdade e tudo fica no histórico. Erros dizem o motivo (não conectada, com a lista das
+    desconectar corta de verdade e tudo fica no histórico. O hook `guard` (`PreToolUse` de `SendMessage`) recusa
+    `SendMessage` para um nome de `<estado>/sessoes.lista` (as sessões desta instância), apontando o `dot_send`;
+    para subagentes da própria sessão ele passa. Erros dizem o motivo (não conectada, com a lista das
     conectadas; fila cheia; texto longo; sessão sem cliente) e o envio diz onde a mensagem está ("Entregue" ou
     "Na fila de X, que está trabalhando…"). As ferramentas vêm pré-aprovadas: `permissions.allow` no settings das
     sessões e `default_tools_approval_mode="approve"` no Codex (conectar já é o consentimento). Cliente aberto à mão
@@ -136,11 +138,13 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
     Dot em nome do usuário, só digitado), `message` (de outra sessão) e `context` (conectou, desconectou,
     restaurou). Prompt livre: tudo o que está na fila entra digitado num turno só. Claude trabalhando: a fila vai
     para `<estado>/<id>.inbox` e o hook `inbox` do `estado.sh` (em `PostToolUse`, `PostToolUseFailure` e
-    `UserPromptSubmit`) a devolve como `additionalContext`, no passo seguinte, sem esperar o turno acabar. Só um lado
+    `UserPromptSubmit`) a devolve como `additionalContext`, no passo seguinte, sem esperar o turno acabar. Passo de
+    subagente (o JSON do hook traz `agent_id`) não leva a caixa: ela é da sessão. Só um lado
     toma o arquivo (`mv`): o hook, que deixa `<id>.taken-<pid>` com os ids para o Dot marcar como entregue, ou o
-    Dot, que toma de volta antes de digitar. Aviso de contexto nunca é digitado sozinho: vai no próximo passo ou
-    junto da próxima mensagem (Codex e cliente aberto à mão não têm os hooks do Dot). Limite de 9.000 caracteres
-    por entrega (o Claude Code corta acima de 10.000).
+    Dot, que toma de volta antes de digitar. Com os hooks, aviso de contexto nunca é digitado sozinho: vai no próximo
+    passo ou junto da próxima mensagem. Codex e cliente aberto à mão não têm os hooks do Dot: lá o aviso vai
+    digitado quando o prompt fica livre. Limite de 9.000 caracteres por entrega (o Claude Code corta acima de
+    10.000); o resto vai no passo seguinte.
   - Conexões e conversas ficam em `~/Library/Application Support/Dot/conexoes.json` (0600, 200 mensagens por
     ligação) e voltam ao abrir, com um aviso de contexto. Mensagem que estava na fila ao fechar vira "não entregue".
     Instância de teste (`--dir`) não lê nem grava esse arquivo (só com `--links-file`).
@@ -194,7 +198,8 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   usa outro brain (teste); `--brain-open <arquivo>` abre uma nota; `--connect-first-two` conecta as 2 primeiras sessões
   após 8 s; `--test-workflow` faz as 2 primeiras trocarem mensagem pelo `dot_send` (com `--codex-dir`, Claude e Codex);
   `--test-links` manda uma mensagem à 2ª no meio de um trabalho (entra pelo hook) e testa o aviso junto de um pedido
-  digitado na 1ª; `--conversation-demo [<png>]` abre o painel de uma conversa de exemplo (e salva o painel em PNG);
+  digitado na 1ª; `--test-delivery` manda 3 mensagens de ~4.000 letras à 2ª trabalhando (duas entregas) e desconecta
+  com uma mensagem na caixa de entrada (vira "não entregue"); `--conversation-demo [<png>]` abre o painel de uma conversa de exemplo (e salva o painel em PNG);
   `--links-file <arquivo>` salva e restaura conexões num arquivo à parte;
   `--test-states` manda pedidos reais às 3 primeiras sessões (trabalhando, pronta, pergunta) e aceita o diálogo de
   confiança de pastas de teste; `--test-esc` aperta Esc na 3ª após 40 s; `--status-log <arquivo>` registra cada mudança

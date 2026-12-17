@@ -158,9 +158,11 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     /// Prompt livre e vazio: tudo o que está na fila entra digitado, num turno só.
     /// Avisos de contexto sozinhos nunca gastam um turno: esperam o próximo passo ou uma mensagem de verdade.
     /// Quem chama já tomou de volta a caixa de entrada dos hooks (`SessionInbox.reclaim`).
+    /// Sem os hooks do Dot (Codex, cliente aberto à mão), o aviso de contexto só chega digitado: vai sozinho quando o
+    /// prompt está livre. Com os hooks, nunca gasta um turno: espera uma mensagem ou o próximo passo.
     func takeTypedBatch(now: TimeInterval) -> [Notice]? {
         let ready = pendingNotices.filter { $0.stagedAt == nil }
-        guard ready.contains(where: { $0.kind != .context }), promptFree(now: now) else { return nil }
+        guard !ready.isEmpty, ready.contains(where: { $0.kind != .context }) || !receivesContext, promptFree(now: now) else { return nil }
         nextDelivery = now + 1
         pendingNotices.removeAll { $0.stagedAt == nil }
         return ready
