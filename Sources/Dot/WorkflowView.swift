@@ -519,8 +519,18 @@ final class WorkflowView: NSView {
         navigate(to: CanvasViewport(center: current.center, scale: 1), duration: 0.19, kind: .zoom)
     }
 
+    private var zoomApply: DispatchWorkItem?
+
     @objc private func zoomChanged() {
         grid.needsDisplay = true
+        // Os terminais redesenham no tamanho novo quando o zoom para (não a cada quadro da pinça).
+        zoomApply?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.canvas.setTerminalZoom(self.scroll.magnification)
+        }
+        zoomApply = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
         let title = "\(Int((scroll.magnification * 100).rounded()))%"
         if zoomLabel.title != title { zoomLabel.title = title }
     }
@@ -617,6 +627,13 @@ final class WorkflowCanvas: NSView {
     weak var workflow: WorkflowView?
     private var host: WorkflowHost? { workflow?.host }
     private var cards: [ObjectIdentifier: SessionCard] = [:]
+
+    /// Zoom atual para os terminais dos cartões (nitidez ao afastar).
+    func setTerminalZoom(_ zoom: CGFloat) {
+        for card in cards.values where card.holdsTerminal {
+            card.session.terminal.canvasZoom = zoom
+        }
+    }
     private var groups: [ObjectIdentifier: GroupHeader] = [:]
     private var groupBacks: [ObjectIdentifier: NSView] = [:]
     private var dots: [Dot] = []
@@ -1632,11 +1649,14 @@ final class SessionCard: CanvasCard {
         guard t.superview !== body else { return }
         t.removeFromSuperview()
         body.addSubview(t)
+        t.canvasZoom = canvas?.workflow?.scroll.magnification ?? 1
         t.isHidden = false
         t.alphaValue = 1
         t.autoresizingMask = [.width, .height]
         needsLayout = true
     }
+
+    var holdsTerminal: Bool { session.terminal.superview === body }
 
     func releaseTerminal() {
         if session.terminal.superview === body { session.terminal.removeFromSuperview() }

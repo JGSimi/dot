@@ -369,6 +369,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                 }
             }
         }
+        if let i = args.firstIndex(of: "--zoom-check"), i + 1 < args.count, let zoom = Double(args[i + 1]) {
+            // depuração: põe o canvas no zoom dado e registra a escala em que cada terminal desenha
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self, let scroll = self.workflow?.scroll else { return }
+                scroll.magnification = zoom
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    for s in self.dots.flatMap(\.sessions) {
+                        SessionStatus.log("zoom \(scroll.magnification): \(s.handle) desenha em \(s.terminal.layer?.contentsScale ?? 0)x")
+                    }
+                    self.toggleWorkflow(nil)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                        for s in self.dots.flatMap(\.sessions) {
+                            SessionStatus.log("fora do canvas: \(s.handle) desenha em \(s.terminal.layer?.contentsScale ?? 0)x")
+                        }
+                    }
+                }
+            }
+        }
         if args.contains("--conversation-demo") {  // depuração: conversa de exemplo na 1ª ligação, com o painel aberto
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 guard let self else { return }

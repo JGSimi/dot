@@ -33,6 +33,40 @@ final class DotTerminalView: LocalProcessTerminalView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Zoom do canvas. A camada desenha no tamanho em que o terminal aparece na tela: o texto fica nítido ao afastar
+    /// (em vez de um bitmap grande encolhido pela GPU) e o desenho fica mais leve. Ao aproximar, para em 1,5×.
+    var canvasZoom: CGFloat = 1 {
+        didSet { if canvasZoom != oldValue { applyCanvasZoom() } }
+    }
+
+    /// Depuração: `--blurry-zoom` mantém o desenho em tamanho cheio, para comparar.
+    private static let sharpZoom = !CommandLine.arguments.contains("--blurry-zoom")
+
+    private func applyCanvasZoom() {
+        guard let layer, let window else { return }
+        let factor = Self.sharpZoom ? min(max(canvasZoom, 0.2), 1.5) : 1
+        let scale = window.backingScaleFactor * factor
+        guard abs(layer.contentsScale - scale) > 0.005 else { return }
+        layer.contentsScale = scale
+        needsDisplay = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applyCanvasZoom()  // o AppKit repõe a escala da tela: volta a do zoom
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyCanvasZoom()
+    }
+
+    /// Fora de um cartão do canvas, escala normal (quem adota o terminal no cartão dá o zoom depois).
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        canvasZoom = 1
+    }
+
     private func fileURLs(_ info: NSDraggingInfo) -> [URL] {
         info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
                                             options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
