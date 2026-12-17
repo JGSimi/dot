@@ -4,13 +4,13 @@
     <title>Dot</title>
     <link>https://jgsimi.github.io/dot/appcast.xml</link>
     <item>
-      <title>Dot 0.3.4</title>
-      <pubDate>Tue, 15 Dec 2026 05:48:47 +0000</pubDate>
-      <sparkle:version>22</sparkle:version>
-      <sparkle:shortVersionString>0.3.4</sparkle:shortVersionString>
+      <title>Dot 0.3.5</title>
+      <pubDate>Thu, 17 Dec 2026 16:54:11 +0000</pubDate>
+      <sparkle:version>28</sparkle:version>
+      <sparkle:shortVersionString>0.3.5</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[Use ⌘K para buscar sessões e ações e ⇧⌘K para ir à próxima sessão que precisa de você. O canvas aproveita melhor o espaço e recupera o zoom ao voltar da mesma sessão expandida. As abas compactas mostram a tarefa e a ferramenta. Ao abrir um projeto, você pode escolher Codex ou Claude.]]></description>
-      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.3.4/Dot.dmg" type="application/octet-stream" sparkle:edSignature="slIGot2ZktGGtTQojiiqOUc9LvEkTx0Izu6e7EOCYymZRqwRvCHBF7yILJMV9a1E0x/WoITPNLnRp8uBzbXIAA==" length="7011620" />
+      <description><![CDATA[Sessões conectadas conversam pelo Dot: mensagens chegam no meio do trabalho sem gastar turno, a conversa abre clicando na linha, conexões voltam ao reabrir e as ferramentas do Dot não pedem aprovação. Cartões de sessão maiores no canvas.]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.3.5/Dot.dmg" type="application/octet-stream" sparkle:edSignature="ViLMZt/zfNf/UJ4vaVJ9gUWttyyk0n/SzCDxXMUtQPJdzjx4QInvYwSiyf3tvYcszhsok8LpBr/Jt6XilN8hAw==" length="7177698" />
     </item>
   </channel>
 </rss>
