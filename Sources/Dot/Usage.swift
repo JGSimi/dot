@@ -162,7 +162,10 @@ enum ClaudeStatusLine {
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         line["type"] = "command"
         line["command"] = script.path
-        if let data = try? JSONSerialization.data(withJSONObject: ["statusLine": line, "hooks": SessionStatus.hooks()], options: [.prettyPrinted]) {
+        // As ferramentas da conexão só alcançam sessões que o usuário conectou no canvas: conectar já é o consentimento.
+        let permissions = ["allow": DotMCP.tools.compactMap { $0["name"] as? String }.map { "mcp__dot__" + $0 }]
+        let config: [String: Any] = ["statusLine": line, "hooks": SessionStatus.hooks(), "permissions": permissions]
+        if let data = try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted]) {
             try? data.write(to: settings, options: .atomic)
         }
     }

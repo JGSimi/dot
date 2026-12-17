@@ -9,6 +9,8 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     private(set) var picker = false
     private var clientPID: pid_t?
     private(set) var openedFromShell = false
+    /// Falso quando o Claude ou o Codex fechou e ficou só o shell (ou outro programa na frente).
+    private(set) var clientRunning = true
     private var monitor: DispatchSourceTimer?
     private static let processQueue = DispatchQueue(label: "dev.joao.dot.session", qos: .utility)
     var onIdentity: ((Session, Bool) -> Void)?
@@ -18,10 +20,7 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     /// Posição no canvas do modo workflow.
     var canvasFrame: NSRect?
     let bridge = SessionBridge()
-    struct Notice {
-        let text: String
-        let peerID: String?
-    }
+    /// Avisos e mensagens ainda não entregues (`SessionLinks.swift`).
     var pendingNotices: [Notice] = []
     private var nextDelivery: TimeInterval = 0
     private(set) var title = ""
@@ -39,6 +38,10 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     var onActivity: ((Session) -> Void)?
     /// Esta sessão mandou mensagem (SendMessage) para a sessão com este nome.
     var onMessage: ((Session, String) -> Void)?
+    /// O cliente fechou ou voltou (`clientRunning`).
+    var onClientChange: ((Session) -> Void)?
+    /// Um hook entregou no contexto da sessão estes avisos da caixa de entrada.
+    var onInboxTaken: ((Session, [UUID]) -> Void)?
 
     init(directory: URL, handle: String, tool: SessionTool = .claude) {
         self.tool = tool
@@ -82,8 +85,15 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
         guard pid > 0 else { return }
         let timer = DispatchSource.makeTimerSource(queue: Self.processQueue)
         timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(900), leeway: .milliseconds(150))
+        final class Seen { var client = false }
+        let seen = Seen()  // só mexido na fila do timer
         timer.setEventHandler { [weak self] in
-            guard let client = SessionProcess.foreground(shell: pid) else { return }
+            guard let client = SessionProcess.foreground(shell: pid) else {
+                // Avisa uma vez quando o cliente sai da frente; antes do primeiro, o shell ainda está abrindo.
+                if seen.client { seen.client = false; DispatchQueue.main.async { [weak self] in self?.clientLeft() } }
+                return
+            }
+            seen.client = true
             DispatchQueue.main.async { [weak self] in self?.observe(client) }
         }
         monitor = timer
@@ -92,6 +102,10 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
 
     func observe(_ client: SessionProcess) {
         guard !exited else { return }
+        if !clientRunning {
+            clientRunning = true
+            onClientChange?(self)
+        }
         let changed = tool != client.tool
         let replaced = changed || (clientPID != nil && clientPID != client.pid)
         clientPID = client.pid
@@ -108,6 +122,14 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
             picker = false
         }
         onIdentity?(self, replaced)
+    }
+
+    /// O Claude ou o Codex saiu da frente do terminal (fechou, ou o usuário abriu outro programa).
+    func clientLeft() {
+        guard !exited, clientRunning else { return }
+        clientRunning = false
+        setActivity(.idle)
+        onClientChange?(self)
     }
 
     /// Nome da tarefa sem o símbolo de status nem o título padrão do cliente.
@@ -128,12 +150,20 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
 
     // MARK: - Estado
 
-    func takeNextNotice(now: TimeInterval) -> Notice? {
-        guard !pendingNotices.isEmpty, !exited, now >= nextDelivery,
-              activity != .working, activity != .attention,
-              terminal.isIdlePrompt(for: tool) else { return nil }
+    /// Livre para receber texto digitado: parada, com a caixa de entrada vazia e sem diálogo na tela.
+    func promptFree(now: TimeInterval) -> Bool {
+        !exited && now >= nextDelivery && activity != .working && activity != .attention && terminal.isIdlePrompt(for: tool)
+    }
+
+    /// Prompt livre e vazio: tudo o que está na fila entra digitado, num turno só.
+    /// Avisos de contexto sozinhos nunca gastam um turno: esperam o próximo passo ou uma mensagem de verdade.
+    /// Quem chama já tomou de volta a caixa de entrada dos hooks (`SessionInbox.reclaim`).
+    func takeTypedBatch(now: TimeInterval) -> [Notice]? {
+        let ready = pendingNotices.filter { $0.stagedAt == nil }
+        guard ready.contains(where: { $0.kind != .context }), promptFree(now: now) else { return nil }
         nextDelivery = now + 1
-        return pendingNotices.removeFirst()
+        pendingNotices.removeAll { $0.stagedAt == nil }
+        return ready
     }
 
     /// `persist`: a mudança veio do Dot (não de um hook) e vai para o arquivo, para o próximo hook partir dela.

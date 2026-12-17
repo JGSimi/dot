@@ -141,11 +141,14 @@ extension SessionRestoreTests {
         let helper = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("Dot")
         XCTAssertTrue(sender.sendInstructions(to: receiver).contains("--dot-send"))
         XCTAssertTrue(receiver.sendInstructions(to: sender).contains("dot_send"))
+        XCTAssertTrue(sender.toolsHint.contains("--dot-peers"))
+        XCTAssertFalse(sender.receivesContext)
+        XCTAssertTrue(receiver.receivesContext)
         let port = sender.bridge.name, handle = receiver.handle
         for connected in [true, false] {
             sender.bridge.receive = { request in
-                guard Connection.enqueue(request, from: sender, in: connected ? [link] : []) != nil else {
-                    return .failure("Sem conexão")
+                if case .failure(let f) = Links.enqueue(request.message, to: request.to, from: sender, in: connected ? [link] : []) {
+                    return .failure(f.text)
                 }
                 return .init(text: "OK")
             }
@@ -165,5 +168,15 @@ extension SessionRestoreTests {
             XCTAssertEqual(status, connected ? 0 : 1)
             XCTAssertEqual(receiver.pendingNotices.count, 1)
         }
+    }
+}
+
+extension SessionRestoreTests {
+    func testSessionEnvironmentDropsInheritedDotVariables() {
+        setenv("DOT_STATUS_FILE", "/tmp/outra-instancia/estado", 1)
+        defer { unsetenv("DOT_STATUS_FILE") }
+        let env = Shell.environment()
+        XCTAssertFalse(env.contains { $0.hasPrefix("DOT_") })
+        XCTAssertTrue(env.contains("TERM_PROGRAM=Dot"))
     }
 }

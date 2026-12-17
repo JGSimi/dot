@@ -17,7 +17,7 @@ enum SessionActivity: String {
 /// Cada sessão nasce com `DOT_STATUS_FILE` no ambiente. Os hooks (em `~/.dot/claude/settings.json`, o mesmo
 /// arquivo de `ClaudeStatusLine`) chamam `~/.dot/claude/estado.sh <estado>`, que grava o estado nesse arquivo
 /// (tmp + mv). O Dot vigia a pasta e pinta a borda. Mensagens entre sessões (SendMessage) caem num arquivo à parte,
-/// para acender a ligação.
+/// para acender a ligação. O mesmo script entrega a caixa de entrada da sessão (`SessionInbox`) como contexto.
 ///
 /// A pasta é por processo (`Caches/Dot/estado/<pid>`): outra instância do Dot não mexe na desta.
 enum SessionStatus {
@@ -42,25 +42,24 @@ enum SessionStatus {
         else { try? text.write(to: url, atomically: false, encoding: .utf8) }
     }
 
-    /// Na abertura do app (antes de `ClaudeStatusLine.prepare()`): pasta limpa e o script dos hooks.
-    static func prepare() {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        // Pastas de instâncias que já fecharam (ou desta, se o pid se repetiu): estado velho não fica preso.
-        for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] {
-            if let pid = Int32(name), pid != getpid(), kill(pid, 0) == 0 { continue }
-            try? fm.removeItem(at: root.appendingPathComponent(name))
-        }
-        try? fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try? fm.createDirectory(at: ClaudeStatusLine.folder, withIntermediateDirectories: true)
-        let body = """
+    /// Script dos hooks (`estado.sh`).
+    static var scriptBody: String {
+        """
         #!/bin/sh
         # Gerado pelo Dot a cada abertura (não edite). Chamado pelos hooks das sessões do Dot: grava o estado
-        # da sessão para a borda do cartão no canvas. Não escreve nada na saída (o Claude Code leria como contexto).
+        # da sessão para a borda do cartão no canvas. Só "inbox" escreve na saída: o Claude Code lê como contexto.
         f="$DOT_STATUS_FILE"
         if [ -z "$f" ] || [ ! -d "$(dirname "$f")" ]; then cat >/dev/null; exit 0; fi
         umask 077
         case "$1" in
+          inbox)
+            # Mensagens de outras sessões no contexto do próximo passo. Só um lado toma o arquivo (mv): o hook ou o Dot.
+            cat >/dev/null
+            c="$f.inbox.claim.$$"
+            mv "$f.inbox" "$c" 2>/dev/null || exit 0
+            body=$(sed '1d' "$c")
+            mv -f "$c" "$f.taken-$$"
+            [ -n "$body" ] && printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\\n' "$2" "$body" ;;
           message)
             # Só o destinatário: o texto da mensagem não sai do Claude Code.
             to=$(sed 's/.*"tool_input"://' | grep -o '"to": *"[^"]*"' | head -n 1 | sed 's/.*"\\([^"]*\\)"$/\\1/')
@@ -77,7 +76,20 @@ enum SessionStatus {
         exit 0
 
         """
-        try? body.write(to: script, atomically: true, encoding: .utf8)
+    }
+
+    /// Na abertura do app (antes de `ClaudeStatusLine.prepare()`): pasta limpa e o script dos hooks.
+    static func prepare() {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // Pastas de instâncias que já fecharam (ou desta, se o pid se repetiu): estado velho não fica preso.
+        for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] {
+            if let pid = Int32(name), pid != getpid(), kill(pid, 0) == 0 { continue }
+            try? fm.removeItem(at: root.appendingPathComponent(name))
+        }
+        try? fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.createDirectory(at: ClaudeStatusLine.folder, withIntermediateDirectories: true)
+        try? scriptBody.write(to: script, atomically: true, encoding: .utf8)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
     }
 
@@ -90,10 +102,12 @@ enum SessionStatus {
         }
         return [
             "SessionStart": run("idle"),
-            "UserPromptSubmit": run("working"),
-            // Depois de uma permissão aprovada ou de uma resposta, volta a trabalhar.
-            "PostToolUse": run("working", matcher: "*") + run("message", matcher: "SendMessage"),
-            "PostToolUseFailure": run("working", matcher: "*"),
+            // A caixa de entrada vai junto do pedido do usuário, sem turno a mais.
+            "UserPromptSubmit": run("working") + run("inbox UserPromptSubmit"),
+            // Depois de uma permissão aprovada ou de uma resposta, volta a trabalhar. Mensagens de outras sessões
+            // entram no contexto do passo seguinte, sem esperar o turno acabar.
+            "PostToolUse": run("working", matcher: "*") + run("message", matcher: "SendMessage") + run("inbox PostToolUse", matcher: "*"),
+            "PostToolUseFailure": run("working", matcher: "*") + run("inbox PostToolUseFailure", matcher: "*"),
             // Dispara na hora em que o diálogo aparece (no modo auto, só quando o usuário precisa decidir).
             "PermissionRequest": run("attention", matcher: "*"),
             "Notification": run("attention", matcher: "permission_prompt|elicitation_dialog") + run("waiting", matcher: "idle_prompt"),
@@ -124,6 +138,7 @@ final class SessionStatusWatcher {
         sessions[s.statusID] = nil
         known[s.statusID] = nil
         try? FileManager.default.removeItem(at: SessionStatus.file(for: s.statusID))
+        SessionInbox.remove(s.statusID)
     }
 
     private func start() {
@@ -144,6 +159,14 @@ final class SessionStatusWatcher {
         var seen = Set<String>()
         for name in names {
             let url = dir.appendingPathComponent(name)
+            if let r = name.range(of: ".taken-") {
+                // Um hook entregou a caixa de entrada no contexto: os ids na primeira linha.
+                let id = String(name[..<r.lowerBound])
+                let ids = SessionInbox.ids(in: (try? String(contentsOf: url, encoding: .utf8)) ?? "")
+                try? fm.removeItem(at: url)
+                if !ids.isEmpty, let s = sessions[id]?.session { s.onInboxTaken?(s, ids) }
+                continue
+            }
             if let r = name.range(of: ".msg-") {
                 // Mensagem para outra sessão: um arquivo por envio, lido e apagado.
                 let id = String(name[..<r.lowerBound])

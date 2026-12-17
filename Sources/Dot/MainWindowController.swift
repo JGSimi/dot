@@ -60,7 +60,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     var isWorkflow: Bool { workflow != nil }
     private var brain: BrainView?
     var isBrain: Bool { brain != nil }
-    private var screenTimer: Timer?
+    private var deliveryTimer: Timer?
+    /// Conexões e conversas salvas. Uma instância de teste (`--dir`) não lê nem grava as do usuário.
+    /// `--links-file <arquivo>` (depuração): salva e restaura num arquivo à parte, mesmo numa instância de teste.
+    private static let linksFile: URL? = {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--links-file"), i + 1 < args.count else { return nil }
+        return URL(fileURLWithPath: args[i + 1])
+    }()
+    private let persistLinks = !Settings.isEphemeral || MainWindowController.linksFile != nil
+    private lazy var linkStore = persistLinks ? LinkStore.load(from: Self.linksFile ?? LinkStore.defaultURL) : LinkStore()
     private let hud = SwitchHUD()
     private let emptyState = EmptyStateView()
     private var previewWidth = Settings.previewWidth
@@ -181,6 +190,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             addSession(directory: location.directory, tool: location.tool, restoring: location)
             if location.selected { selected = dot(for: location.directory) }
         }
+        restoreConnections()
+        Self.removeOldScreens()
         if let first = selected ?? dots.first { select(first) } else { refresh() }
         layoutPanels(animated: false)
         _ = UsageMonitor.shared
@@ -225,8 +236,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             let all = { [weak self] in self?.dots.flatMap { $0.sessions } ?? [] }
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
                 let ss = all(); guard let self, ss.count >= 2 else { return }
-                let tool = ss[0].tool == .claude && ss[1].tool == .claude ? "SendMessage" : "dot_send"
-                self.enqueueNotice("Teste do Dot: use \(tool) para mandar à sessão \"\(ss[1].handle)\" a mensagem \"ping de \(ss[0].handle), responda pong pelo \(tool)\". Quando ela responder, escreva aqui só: RESPOSTA RECEBIDA: <texto>.", to: ss[0])
+                self.enqueueNotice("Teste do Dot: use dot_peers para ver suas conexões e depois dot_send para mandar à sessão \"\(ss[1].handle)\" a mensagem \"ping de \(ss[0].handle), responda pong pelo dot_send\". Quando ela responder, escreva aqui só: RESPOSTA RECEBIDA: <texto>.", to: ss[0])
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 110) { [weak self] in
                 let ss = all(); guard let self, ss.count >= 2 else { return }
@@ -259,11 +269,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                 }
             }
         }
-        if args.contains("--test-states") || args.contains("--test-workflow") {
+        if args.contains("--test-states") || args.contains("--test-workflow") || args.contains("--test-links") {
             // Pastas de teste: aceita o diálogo de confiança (seta em "Yes": Enter; senão, desce a seta).
             Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     for s in self?.dots.flatMap(\.sessions) ?? [] {
+                        // Avisos do Codex (atualização, revisão de hooks): "esc skip" pula só desta vez, sem confiar em nada.
+                        if let text = s.terminal.screenText(maxLines: 12), text.contains("Update available") || text.contains("Hooks need review"),
+                           text.contains("esc skip") {
+                            s.terminal.send(txt: "\u{1b}"); continue
+                        }
                         guard let text = s.terminal.screenText(maxLines: 8), text.contains("Yes, add it") || text.contains("Yes, I trust") else { continue }
                         let onYes = text.components(separatedBy: "\n").contains { $0.contains("❯") && $0.contains("Yes") }
                         s.terminal.send(txt: onYes ? "\r" : "\u{1b}[B")
@@ -291,6 +306,50 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                     if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                 windowNumber: w.windowNumber, context: nil, characters: "\u{1b}",
                                                 charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) { NSApp.postEvent(e, atStart: false) }
+                }
+            }
+        }
+        if args.contains("--test-links") {  // depuração: mensagem para uma sessão no meio do trabalho (entra pelo hook)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                guard let self else { return }
+                let ss = self.dots.flatMap(\.sessions)
+                guard ss.count >= 2 else { return }
+                self.connect(ss[0], ss[1])
+                self.enqueueNotice("Teste do Dot: rode o comando sleep 4 com a ferramenta Bash, cinco vezes, uma chamada por vez. Depois de cada uma, diga em uma linha se chegou alguma mensagem do Dot. No fim, repita aqui o texto exato da mensagem que chegou, se chegou.", to: ss[1])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 14) { [weak self] in
+                    guard let self else { return }
+                    let r = self.relay(.init(action: .send, to: ss[1].handle, message: "senha do teste: girassol-42"), from: ss[0])
+                    SessionStatus.log("teste: dot_send de \(ss[0].handle) -> \(r.isError ? "erro" : "ok"): \(r.text)")
+                    let p = self.relay(.init(action: .peers), from: ss[0])
+                    SessionStatus.log("teste: dot_peers de \(ss[0].handle):\n\(p.text)")
+                    let bad = self.relay(.init(action: .send, to: "nao-existe", message: "oi"), from: ss[0])
+                    SessionStatus.log("teste: dot_send para nome errado -> \(bad.text)")
+                }
+                // Como se o usuário digitasse na 1ª (fora da fila do Dot): o aviso da conexão vai junto, pelo hook.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+                    ss[0].terminal.submitPrompt("Teste do Dot: chegou junto deste pedido algum aviso [Dot] sobre uma conexão? Responda em uma linha com o nome da sessão conectada, ou diga que não chegou.")
+                }
+            }
+        }
+        if args.contains("--conversation-demo") {  // depuração: conversa de exemplo na 1ª ligação, com o painel aberto
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                let ss = self.dots.flatMap(\.sessions)
+                guard ss.count >= 2 else { return }
+                self.connect(ss[0], ss[1])
+                let (a, b) = (ss[0].handle, ss[1].handle)
+                let now = Date()
+                for (i, m) in [(a, b, "Terminei a migração do banco. Pode rodar os testes de integração e me dizer se algo quebrou?", LinkMessage.State.prompt),
+                               (b, a, "Rodei: 2 falhas em pedidos_test.swift, os dois esperando a coluna antiga \"status\". Mando o diff?", .context),
+                               (a, b, "Manda sim, e não mexe no schema, só nos testes.", .queued)].enumerated() {
+                    self.linkStore.append(LinkMessage(id: UUID(), from: m.0, to: m.1, text: m.2, date: now.addingTimeInterval(Double(i * 40 - 120)), state: m.3))
+                }
+                self.linksChanged()
+                self.workflow?.canvas.showConversation(0)
+                if let i = args.firstIndex(of: "--conversation-demo"), i + 1 < args.count, args[i + 1].hasSuffix(".png") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                        self?.workflow?.canvas.conversation.snapshot(to: URL(fileURLWithPath: args[i + 1]))
+                    }
                 }
             }
         }
@@ -410,6 +469,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                 for link in self.connections where link.involves(session) {
                     self.disconnect(link.a, link.b, notify: false)
                 }
+                self.dropPending(of: session)
                 self.refresh()
             }
             self.save()
@@ -419,8 +479,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             self.workflowFocus(s)
         }
         s.onExit = { [weak self] s in self?.remove(s) }
+        s.onInboxTaken = { [weak self] s, ids in self?.inboxTaken(s, ids) }
+        // Cliente fechado: novas mensagens são recusadas com o motivo. A fila fica: se for só o editor do prompt
+        // (Ctrl+G), o mesmo cliente volta e recebe; se outro cliente abrir, `onIdentity` desconecta e descarta.
+        s.onClientChange = { [weak self] _ in
+            NotificationCenter.default.post(name: LinkStore.didChange, object: self)
+            self?.workflow?.canvas.updateWires()
+        }
         s.onActivity = { [weak self] s in
             guard let self else { return }
+            // Terminou ou parou: o que estava na fila pode entrar agora.
+            if !s.pendingNotices.isEmpty { self.deliverNotices() }
             self.workflow?.canvas.activityChanged(s)
             self.sessionBar.titleChanged(s)
             self.sidebar.reload(dots: self.dots, current: self.currentDot)
@@ -534,6 +603,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         let dot = dots[di]
         let si = dot.sessions.firstIndex { $0 === session }!
         for c in connections where c.involves(session) { disconnect(c.a, c.b, notify: true) }
+        dropPending(of: session)
         session.terminal.removeFromSuperview()
         dot.sessions.remove(at: si)
 
@@ -957,6 +1027,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     func workflowConnect(_ a: Session, _ b: Session) { connect(a, b) }
     func workflowDisconnect(_ a: Session, _ b: Session) { disconnect(a, b, notify: true) }
+    func workflowConnectAll(in dot: Dot) { connectAll(in: dot) }
+    func workflowConversation(_ c: Connection) -> [LinkMessage] { conversation(c) }
     func workflowClose(_ session: Session) { close(session) }
     func workflowNewSession(in dot: Dot, tool: SessionTool) { addSession(directory: dot.directory, tool: tool) }
 
@@ -967,105 +1039,188 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     // MARK: - Conexões entre sessões
 
-    /// Valida a ligação no momento da chamada, mesmo se o cliente mantiver a ferramenta em cache.
+    /// Pedido de uma sessão pela ponte (servidor MCP ou comando local). O remetente vem da porta.
     private func relay(_ request: SessionBridge.Request, from sender: Session) -> SessionBridge.Reply {
-        guard let other = Connection.enqueue(request, from: sender, in: connections) else {
-            return .failure("Verifique se a sessão está conectada, a fila tem espaço e o texto tem até 4096 bytes.")
+        switch request.action {
+        case .peers:
+            guard !sender.exited else { return .failure(LinkFailure.senderClosed.text) }
+            return .init(text: Links.peersText(for: sender, in: connections))
+        case .screen:
+            switch Links.screen(of: request.to, for: sender, in: connections, lines: request.lines) {
+            case .success(let text): return .init(text: text)
+            case .failure(let f): return .failure(f.text)
+            }
+        case .send:
+            let id = UUID()
+            switch Links.enqueue(request.message, to: request.to, from: sender, in: connections, messageID: id) {
+            case .failure(let f):
+                return .failure(f.text)
+            case .success(let other):
+                linkStore.append(LinkMessage(id: id, from: sender.handle, to: other.handle, text: request.message,
+                                             date: Date(), state: .queued))
+                deliverNotices()
+                let delivered = linkStore.conversation(sender.handle, other.handle).last { $0.id == id }?.state == .prompt
+                workflow?.canvas.flashConnection(from: sender, to: other)
+                linksChanged()
+                return .init(text: Links.receipt(for: other, delivered: delivered))
+            }
         }
-        deliverNotices()
-        startScreenMirror()
-        workflow?.canvas.flashConnection(from: sender, to: other)
-        return .init(text: "Mensagem aceita pelo Dot para entrega quando o prompt estiver livre.")
     }
 
-    func connect(_ a: Session, _ b: Session) {
+    func connect(_ a: Session, _ b: Session, restored: Bool = false) {
         guard a !== b, !a.exited, !b.exited, !connections.contains(where: { $0.same(a, b) }) else { return }
         connections.append(Connection(a: a, b: b))
-        for (me, other) in [(a, b), (b, a)] {
-            writeScreen(of: other)
-            let msg = "[Dot] Você é \(me.handle). Conectei você à sessão \(other.tool.name) \"\(other.handle)\" (pasta \(other.directory.path)). "
-                + "Para responder, " + me.sendInstructions(to: other) + " Colaborem dentro da tarefa do usuário, sem ampliar permissões. "
-                + "Para ver a tela atual dela, leia \(Self.screenFile(for: other).path) (atualizada a cada 2 segundos). "
-                + "Agora só responda aqui \"Conectada a \(other.handle)\" e aguarde, sem enviar mensagens."
-            enqueueNotice(msg, to: me, peer: other)
-        }
-        startScreenMirror()
+        // Sem gastar turno: o aviso vai no contexto do próximo passo de cada uma (ou junto da próxima mensagem).
+        for (me, other) in [(a, b), (b, a)] { Links.inform(me, about: other, Links.connectedText(me, to: other, restored: restored)) }
+        if !restored { linksChanged() }
+        deliverNotices()
         refresh()
+    }
+
+    func connectAll(in dot: Dot) {
+        let live = dot.sessions.filter { !$0.exited }
+        for (i, a) in live.enumerated() { for b in live.dropFirst(i + 1) { connect(a, b) } }
     }
 
     func disconnect(_ a: Session, _ b: Session, notify: Bool) {
         guard connections.contains(where: { $0.same(a, b) }) else { return }
         connections.removeAll { $0.same(a, b) }
         for (me, other) in [(a, b), (b, a)] {
-            me.pendingNotices.removeAll { $0.peerID == other.statusID }
-            if notify && !me.exited {
-                enqueueNotice("[Dot] Desconectei você da sessão \"\(other.handle)\". Não troque mais mensagens com ela nem leia a tela dela. Só responda \"Desconectada\".", to: me)
+            // O que já foi para a caixa de entrada volta para a fila, para não chegar depois de desconectar.
+            if me.pendingNotices.contains(where: { $0.stagedAt != nil }), SessionInbox.reclaim(me.statusID) {
+                for i in me.pendingNotices.indices { me.pendingNotices[i].stagedAt = nil }
             }
+            let fromOther = me.pendingNotices.filter { $0.peerID == other.statusID && $0.stagedAt == nil }
+            for n in fromOther { if let m = n.messageID { linkStore.mark(m, .dropped) } }
+            me.pendingNotices.removeAll { $0.peerID == other.statusID && $0.stagedAt == nil }
+            // Se ela nem chegou a saber da conexão, não precisa saber que acabou.
+            let knew = !fromOther.contains { $0.kind == .context }
+            if notify && knew && !me.exited { Links.inform(me, about: other, Links.disconnectedText(from: other)) }
         }
-        for s in [a, b] where !connections.contains(where: { $0.involves(s) }) {
-            lastScreens[ObjectIdentifier(s)] = nil
-            try? FileManager.default.removeItem(at: Self.screenFile(for: s))
-        }
+        linksChanged()
+        deliverNotices()
         refresh()
     }
 
-    // MARK: - Avisos às sessões (entregues só com o prompt livre)
+    // MARK: - Avisos às sessões
 
-    private func enqueueNotice(_ text: String, to s: Session, peer: Session? = nil) {
-        s.pendingNotices.append(.init(text: text, peerID: peer?.statusID))
+    /// Pedido do Dot em nome do usuário: entra digitado, só com o prompt livre.
+    private func enqueueNotice(_ text: String, to s: Session) {
+        s.pendingNotices.append(.init(text: text, peerID: nil, kind: .prompt))
         deliverNotices()
-        startScreenMirror()
     }
 
-    /// Entrega um aviso por vez em cada sessão, só com o prompt vazio e livre.
+    /// Entrega o que der em cada sessão: com o prompt livre, tudo digitado num turno; trabalhando (Claude),
+    /// na caixa de entrada que o próximo passo lê pelos hooks. Avisos de contexto nunca gastam um turno sozinhos.
     private func deliverNotices() {
         let now = ProcessInfo.processInfo.systemUptime
-        for d in dots {
-            for s in d.sessions {
-                guard let notice = s.takeNextNotice(now: now) else { continue }
-                s.terminal.submitPrompt(notice.text)
+        var changed = false
+        for s in dots.flatMap(\.sessions) where !s.pendingNotices.isEmpty {
+            if s.exited { continue }
+            // Um hook tomou a caixa e não confirmou (travou ou morreu): volta para a fila.
+            if s.pendingNotices.contains(where: { ($0.stagedAt ?? .infinity) < now - 20 }), !SessionInbox.exists(s.statusID) {
+                for i in s.pendingNotices.indices where (s.pendingNotices[i].stagedAt ?? .infinity) < now - 20 {
+                    s.pendingNotices[i].stagedAt = nil
+                }
             }
+            if s.pendingNotices.contains(where: { $0.kind != .context }), s.promptFree(now: now) {
+                if s.pendingNotices.contains(where: { $0.stagedAt != nil }), SessionInbox.reclaim(s.statusID) {
+                    for i in s.pendingNotices.indices { s.pendingNotices[i].stagedAt = nil }
+                }
+                if let batch = s.takeTypedBatch(now: now) {
+                    s.terminal.submitPrompt(Session.combined(batch))
+                    for n in batch { if let m = n.messageID { linkStore.mark(m, .prompt) } }
+                    if batch.contains(where: { $0.messageID != nil }) { changed = true }
+                    continue
+                }
+            }
+            if s.receivesContext { stage(s, now: now) }
         }
+        if changed { linksChanged() }
+        workflow?.canvas.updateWires()
+        let waiting = dots.contains { $0.sessions.contains(where: Self.needsDelivery) }
+        if waiting && deliveryTimer == nil {
+            deliveryTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.deliverNotices() }
+            }
+        } else if !waiting {
+            deliveryTimer?.invalidate()
+            deliveryTimer = nil
+        }
+    }
+
+    /// O entregador (a cada 1 s) só precisa rodar para mensagens e pedidos, avisos ainda fora da caixa de entrada e
+    /// caixas que um hook levou sem confirmar. Aviso de contexto já na caixa espera o hook, que avisa pelo kqueue.
+    private static func needsDelivery(_ s: Session) -> Bool {
+        guard !s.exited, !s.pendingNotices.isEmpty else { return false }
+        if s.pendingNotices.contains(where: { $0.kind != .context }) { return true }
+        guard s.receivesContext else { return false }
+        if s.pendingNotices.contains(where: { $0.stagedAt == nil }) { return true }
+        return !SessionInbox.exists(s.statusID)
+    }
+
+    /// Escreve na caixa de entrada da sessão o que ainda não está lá (mensagens e avisos de contexto).
+    private func stage(_ s: Session, now: TimeInterval) {
+        guard s.pendingNotices.contains(where: { $0.stagedAt == nil && $0.kind != .prompt }) else { return }
+        // Junta tudo num arquivo só; se um hook já levou o anterior, o novo leva só o resto.
+        if s.pendingNotices.contains(where: { $0.stagedAt != nil }), SessionInbox.reclaim(s.statusID) {
+            for i in s.pendingNotices.indices { s.pendingNotices[i].stagedAt = nil }
+        }
+        let batch = SessionInbox.fitting(s.pendingNotices.filter { $0.stagedAt == nil && $0.kind != .prompt })
+        SessionInbox.write(batch, for: s.statusID)
+        let ids = Set(batch.map(\.id))
+        for i in s.pendingNotices.indices where ids.contains(s.pendingNotices[i].id) { s.pendingNotices[i].stagedAt = now }
+    }
+
+    /// Um hook pôs estes avisos no contexto da sessão.
+    private func inboxTaken(_ s: Session, _ ids: [UUID]) {
+        let taken = Set(ids)
+        let delivered = s.pendingNotices.filter { taken.contains($0.id) }
+        for n in delivered { if let m = n.messageID { linkStore.mark(m, .context) } }
+        s.pendingNotices.removeAll { taken.contains($0.id) }
+        SessionStatus.log("\(s.handle): \(delivered.count) aviso(s) entregue(s) no contexto")
+        if delivered.contains(where: { $0.messageID != nil }) { linksChanged() }
+        deliverNotices()
+    }
+
+    /// Mensagens que não vão mais chegar (sessão fechada, cliente trocado ou app fechando).
+    private func dropPending(of s: Session) {
+        for n in s.pendingNotices { if let m = n.messageID { linkStore.mark(m, .dropped) } }
+        s.pendingNotices.removeAll()
+        SessionInbox.remove(s.statusID)
+    }
+
+    /// Salva conexões e conversas e avisa quem mostra a conversa.
+    private func linksChanged() {
+        guard !closing else { return }
+        if persistLinks {
+            linkStore.links = connections.map { [$0.a.handle, $0.b.handle] }
+            linkStore.prune(keeping: Set(dots.flatMap(\.sessions).map(\.handle)))
+            linkStore.save(to: Self.linksFile ?? LinkStore.defaultURL)
+        }
+        NotificationCenter.default.post(name: LinkStore.didChange, object: self)
         workflow?.canvas.updateWires()
     }
 
-    /// Pasta das telas espelhadas: privada (0700) e limpa a cada abertura do app.
-    static let screensDirectory: URL = {
-        let fm = FileManager.default
-        let dir = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Dot/telas", isDirectory: true)
-        try? fm.removeItem(at: dir)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        return dir
-    }()
-
-    static func screenFile(for s: Session) -> URL { screensDirectory.appendingPathComponent("\(s.handle).txt") }
-
-    private func startScreenMirror() {
-        guard screenTimer == nil else { return }
-        screenTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.mirrorScreens() }
+    /// Na abertura: as sessões voltam com o mesmo nome, e as conexões entre elas também.
+    private func restoreConnections() {
+        guard persistLinks else { return }
+        let all = dots.flatMap(\.sessions)
+        for pair in linkStore.links where pair.count == 2 {
+            guard let a = all.first(where: { $0.handle == pair[0] }), let b = all.first(where: { $0.handle == pair[1] }) else { continue }
+            connect(a, b, restored: true)
         }
+        // Mensagens que estavam na fila quando o Dot fechou não chegaram.
+        for m in linkStore.messages.values.joined() where m.state == .queued { linkStore.mark(m.id, .dropped) }
+        linksChanged()
     }
 
-    private func mirrorScreens() {
-        let waiting = dots.contains { d in d.sessions.contains { !$0.pendingNotices.isEmpty } }
-        if waiting { deliverNotices() }
-        if connections.isEmpty && !waiting { screenTimer?.invalidate(); screenTimer = nil; return }
-        let linked = Set(connections.flatMap { [ObjectIdentifier($0.a), ObjectIdentifier($0.b)] })
-        for d in dots { for s in d.sessions where linked.contains(ObjectIdentifier(s)) { writeScreen(of: s) } }
-    }
+    func conversation(_ c: Connection) -> [LinkMessage] { linkStore.conversation(c.a.handle, c.b.handle) }
 
-    private var lastScreens: [ObjectIdentifier: String] = [:]
-
-    private func writeScreen(of s: Session) {
-        guard let text = s.terminal.screenText() else { return }
-        let id = ObjectIdentifier(s)
-        if lastScreens[id] == text { return }
-        lastScreens[id] = text
-        let header = "Tela da sessão \(s.handle) (\(s.directory.path)), \(Date().formatted(date: .omitted, time: .standard))\n\n"
-        let url = Self.screenFile(for: s)
-        try? (header + text).write(to: url, atomically: true, encoding: .utf8)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    /// Pasta das telas espelhadas das versões anteriores: não é mais usada (agora é `dot_screen`, sob pedido).
+    private static func removeOldScreens() {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Dot/telas", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
     }
 
     @objc func revealInFinder(_ sender: Any?) {
@@ -1107,14 +1262,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     func saveForTermination() {
         guard !closing else { return }
         save()
+        linksChanged()
     }
 
     func windowWillClose(_ notification: Notification) {
         saveForTermination()
         closing = true  // mantém a lista salva para reabrir tudo no próximo lançamento
         if let m = keyMonitor { NSEvent.removeMonitor(m) }
-        screenTimer?.invalidate()
-        for d in dots { for s in d.sessions { s.stop(); try? FileManager.default.removeItem(at: Self.screenFile(for: s)) } }
+        deliveryTimer?.invalidate()
+        for d in dots { for s in d.sessions { dropPending(of: s); s.stop() } }
+        if persistLinks { linkStore.save(to: Self.linksFile ?? LinkStore.defaultURL) }
         onClose?()
     }
 

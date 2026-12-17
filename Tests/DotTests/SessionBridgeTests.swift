@@ -24,21 +24,21 @@ final class SessionBridgeTests: XCTestCase {
             }
         }
         prompt("")
-        claude.pendingNotices.append(.init(text: "primeira", peerID: first.statusID))
-        XCTAssertEqual(claude.takeNextNotice(now: 1)?.peerID, first.statusID)
+        claude.pendingNotices.append(.init(text: "primeira", peerID: first.statusID, kind: .message))
+        XCTAssertEqual(claude.takeTypedBatch(now: 1)?.map(\.peerID), [first.statusID])
         await signal("working")
         XCTAssertEqual(claude.activity, .working)
-        claude.pendingNotices.append(.init(text: "segunda", peerID: second.statusID))
-        XCTAssertNil(claude.takeNextNotice(now: 3))
+        claude.pendingNotices.append(.init(text: "segunda", peerID: second.statusID, kind: .message))
+        XCTAssertNil(claude.takeTypedBatch(now: 3))
         XCTAssertEqual(link.waitingLabel, "Aguardando Claude")
         await signal("done")
         XCTAssertEqual(claude.activity, .ready)
         prompt("rascunho")
-        XCTAssertNil(claude.takeNextNotice(now: 4))
+        XCTAssertNil(claude.takeTypedBatch(now: 4))
         prompt("")
-        XCTAssertEqual(claude.takeNextNotice(now: 5)?.peerID, second.statusID)
+        XCTAssertEqual(claude.takeTypedBatch(now: 5)?.map(\.peerID), [second.statusID])
         XCTAssertNil(link.waitingLabel)
-        XCTAssertNil(claude.takeNextNotice(now: 7))
+        XCTAssertNil(claude.takeTypedBatch(now: 7))
     }
 
     @MainActor
@@ -49,15 +49,19 @@ final class SessionBridgeTests: XCTestCase {
         let codex = Session(directory: directory, handle: "app-2", tool: .codex)
         let links = [Connection(a: claude, b: codex)]
         for (source, destination) in [(claude, codex), (codex, claude)] {
-            let request = SessionBridge.Request(to: destination.handle, message: "Revisão pronta")
-            XCTAssertNil(Connection.enqueue(request, from: source, in: []))
-            XCTAssertNil(Connection.enqueue(request, from: destination, in: links))
-            XCTAssertTrue(Connection.enqueue(request, from: source, in: links) === destination)
+            let message = "Revisão pronta"
+            XCTAssertEqual(Links.enqueue(message, to: destination.handle, from: source, in: []),
+                           .failure(.notConnected(to: destination.handle, peers: [])))
+            XCTAssertEqual(Links.enqueue(message, to: destination.handle, from: destination, in: links),
+                           .failure(.notConnected(to: destination.handle, peers: [source.handle])))
+            XCTAssertTrue((try? Links.enqueue(message, to: destination.handle, from: source, in: links).get()) === destination)
             XCTAssertEqual(destination.pendingNotices.count, 1)
             XCTAssertEqual(destination.pendingNotices.first?.peerID, source.statusID)
+            XCTAssertEqual(destination.pendingNotices.first?.kind, .message)
             XCTAssertTrue(destination.pendingNotices.first?.text.contains(source.tool.name) == true)
-            XCTAssertTrue(destination.pendingNotices.first?.text.contains(request.message) == true)
-            XCTAssertNil(Connection.enqueue(request, from: source, in: []))
+            XCTAssertTrue(destination.pendingNotices.first?.text.contains(message) == true)
+            XCTAssertTrue(destination.pendingNotices.first?.text.contains("dot_send") == true)
+            XCTAssertFalse(destination.pendingNotices.first?.text.contains("ListAgents") == true)
         }
     }
 
@@ -162,8 +166,13 @@ final class SessionBridgeTests: XCTestCase {
         }
         for (source, destination) in [(claude, codex), (codex, claude)] {
             source.bridge.receive = { request in
-                guard Connection.enqueue(request, from: source, in: [link]) != nil else { return .failure("Sem conexão") }
-                return .init(text: "OK")
+                switch request.action {
+                case .peers: return .init(text: Links.peersText(for: source, in: [link]))
+                case .screen: return .failure("sem tela")
+                case .send:
+                    if case .failure(let f) = Links.enqueue(request.message, to: request.to, from: source, in: [link]) { return .failure(f.text) }
+                    return .init(text: "OK")
+                }
             }
             defer { source.bridge.receive = nil }
             let port = source.bridge.name
@@ -179,7 +188,8 @@ final class SessionBridgeTests: XCTestCase {
                 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
                 {"jsonrpc":"2.0","method":"notifications/initialized"}
                 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
-                {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dot_send","arguments":{"to":"\(handle)","message":"olá"}}}
+                {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dot_peers","arguments":{}}}
+                {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"dot_send","arguments":{"to":"\(handle)","message":"olá"}}}
 
                 """
                 try input.fileHandleForWriting.write(contentsOf: Data(rpc.utf8))
@@ -189,7 +199,10 @@ final class SessionBridgeTests: XCTestCase {
                 return data
             }.value
             let messages = data.split(separator: 10)
-            XCTAssertEqual(messages.count, 3)
+            XCTAssertEqual(messages.count, 4)
+            let peers = try JSONSerialization.jsonObject(with: messages[2]) as? DotMCP.Object
+            let peersText = ((peers?["result"] as? DotMCP.Object)?["content"] as? [DotMCP.Object])?.first?["text"] as? String
+            XCTAssertTrue(peersText?.contains("- \(handle) · ") == true, peersText ?? "")
             let last = try JSONSerialization.jsonObject(with: XCTUnwrap(messages.last)) as? DotMCP.Object
             let result = last?["result"] as? DotMCP.Object
             XCTAssertEqual(result?["isError"] as? Bool, false)

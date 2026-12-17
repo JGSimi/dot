@@ -44,6 +44,11 @@ enum Settings {
         defaults.set(data, forKey: "sessionWorkspace")
     }
 
+    /// Aberto com `--dir`/`--codex-dir` (instância de teste): não mexe nas conexões salvas do usuário.
+    static var isEphemeral: Bool {
+        CommandLine.arguments.contains("--dir") || CommandLine.arguments.contains("--codex-dir")
+    }
+
     static func initialSessions() -> [SessionLocation] {
         let args = CommandLine.arguments
         let dirs = args.indices.filter { ["--dir", "--codex-dir"].contains(args[$0]) && $0 + 1 < args.count }
