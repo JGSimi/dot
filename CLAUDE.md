@@ -116,7 +116,9 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   Cada dot é uma área com nome, contagem e "Nova sessão"; cada sessão é um cartão com o terminal funcionando.
   Arrastar o cabeçalho move na grade, com guias amarelas de alinhamento; a alça no canto redimensiona na grade;
   clique duplo no cabeçalho aproxima. "Organizar" refaz o arranjo; "Ver tudo" enquadra; zoom − % + embaixo.
-  Os terminais são os mesmos objetos: entram nos cartões ao abrir o modo e voltam ao sair.
+  Os terminais são os mesmos objetos: entram nos cartões ao abrir o modo e voltam ao sair. No cartão, a camada do
+  terminal desenha na escala da tela × zoom (`DotTerminalView.canvasZoom`, até 1,5×), aplicada 0,12 s depois que o
+  zoom para: texto nítido ao afastar (sem isso a GPU encolhe o bitmap de tamanho cheio e embaça) e desenho mais leve.
 - **Conexões** (`SessionLinks.swift`, `ConversationView.swift`): passando o mouse num cartão aparecem 4 pontos azuis
   (um por lado); arrastar um até outra sessão conecta. Também dá pelo botão de corrente do cabeçalho (clica e depois
   clica na outra sessão; Esc cancela) ou por "Conectar sessões" no alto da área do dot, que liga todas entre si.
@@ -201,6 +203,8 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   digitado na 1ª; `--test-delivery` manda 3 mensagens de ~4.000 letras à 2ª trabalhando (duas entregas) e desconecta
   com uma mensagem na caixa de entrada (vira "não entregue"); `--conversation-demo [<png>]` abre o painel de uma conversa de exemplo (e salva o painel em PNG);
   `--links-file <arquivo>` salva e restaura conexões num arquivo à parte;
+  `--zoom-check <zoom>` põe o canvas no zoom e registra (no `--status-log`) a escala em que cada terminal desenha;
+  `--blurry-zoom` desliga o desenho no tamanho do zoom (para comparar);
   `--test-states` manda pedidos reais às 3 primeiras sessões (trabalhando, pronta, pergunta) e aceita o diálogo de
   confiança de pastas de teste; `--test-esc` aperta Esc na 3ª após 40 s; `--status-log <arquivo>` registra cada mudança
   de estado com o atraso desde o hook; `--snapshots <pasta>` salva um PNG a cada 0,5 s; `--dump-screens <pasta>` grava o
