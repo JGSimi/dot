@@ -487,7 +487,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                 ? candidate : nil
         }
         let s = Session(directory: directory, handle: handle ?? makeHandle(for: dot), tool: tool)
-        s.canvasFrame = location?.frame
+        s.canvasFrame = location?.frame.flatMap { $0.size == CanvasStyle.legacyCardSize ? nil : $0 }
         let t = s.terminal
         t.frame = NSRect(x: 12, y: 8, width: content.bounds.width - 18,
                          height: content.bounds.height - 8 - SessionBarView.height)

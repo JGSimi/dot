@@ -22,7 +22,9 @@ enum CanvasStyle {
     static let grid: CGFloat = 24
     // Espaço para afastar o zoom sem encostar nas bordas superior e esquerda.
     static let layoutInset = grid * 200
-    static let cardSize = NSSize(width: 576, height: 384)
+    static let cardSize = NSSize(width: 816, height: 552)
+    /// Tamanho padrão até a 0.3.4: cartão salvo assim volta no tamanho novo, reorganizado.
+    static let legacyCardSize = NSSize(width: 576, height: 384)
     static let cardRadius: CGFloat = 14
     static let groupPadding: CGFloat = 20
     static let groupTop: CGFloat = 56
