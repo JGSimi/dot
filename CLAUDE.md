@@ -117,17 +117,40 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   Arrastar o cabeçalho move na grade, com guias amarelas de alinhamento; a alça no canto redimensiona na grade;
   clique duplo no cabeçalho aproxima. "Organizar" refaz o arranjo; "Ver tudo" enquadra; zoom − % + embaixo.
   Os terminais são os mesmos objetos: entram nos cartões ao abrir o modo e voltam ao sair.
-- **Conexões**: passando o mouse num cartão aparecem 4 pontos azuis (um por lado); arrastar um até outra sessão
-  conecta. Também dá pelo botão de corrente do cabeçalho: clica e depois clica na outra sessão (Esc cancela).
-  A linha se prende ao lado mais próximo de cada cartão e mostra "Conectadas" no meio (tracejada e "Avisando…"
-  enquanto o aviso espera a sessão ficar livre); clicar nela oferece "Desconectar". Ao conectar, o Dot escreve em
-  cada sessão, em nome do usuário, quem é a outra e autoriza a conversa pelas ferramentas nativas do Claude Code
-  (ListAgents/SendMessage). O aviso só é digitado quando o claude está parado com o prompt vazio
-  (`isIdleClaudePrompt`); senão fica na fila (`Session.pendingNotices`). Por isso toda sessão nasce com
-  `claude --name <pasta>-<n>` (`Session.handle`), o nome que aparece no ListAgents. Para uma ver a outra, o Dot
-  grava a tela das sessões conectadas a cada 2 s em `~/Library/Caches/Dot/telas/<nome>.txt` (0600, pasta limpa a
-  cada abertura). Conexões não são salvas entre lançamentos. Quando uma sessão manda SendMessage para a outra, a
-  ligação acende na cor do projeto por 1,4 s.
+- **Conexões** (`SessionLinks.swift`, `ConversationView.swift`): passando o mouse num cartão aparecem 4 pontos azuis
+  (um por lado); arrastar um até outra sessão conecta. Também dá pelo botão de corrente do cabeçalho (clica e depois
+  clica na outra sessão; Esc cancela) ou por "Conectar sessões" no alto da área do dot, que liga todas entre si.
+  A linha se prende ao lado mais próximo de cada cartão e mostra "Conectadas" ou "N mensagens" (tracejada e
+  "Aguardando…" enquanto há mensagem na fila). Clicar abre a conversa (quem mandou, hora, texto e como chegou:
+  no prompt, durante o trabalho, na fila, não entregue) com "Desconectar sessões"; clique direito dá o menu.
+  - **Um canal só, pelo Dot.** Toda sessão nasce com o servidor MCP `dot` (o próprio executável com `--dot-mcp
+    <porta>`), com três ferramentas: `dot_send` (manda), `dot_peers` (conexões, estado, tarefa e fila de cada uma) e
+    `dot_screen` (a tela e o histórico recente de uma conectada, sob pedido). Claude com Claude também usa `dot_send`,
+    não `SendMessage`: assim o Dot confere a ligação a cada envio (o remetente vem da porta, nunca do texto),
+    desconectar corta de verdade e tudo fica no histórico. O hook `guard` (`PreToolUse` de `SendMessage`) recusa
+    `SendMessage` para um nome de `<estado>/sessoes.lista` (as sessões desta instância), apontando o `dot_send`;
+    para subagentes da própria sessão ele passa. Erros dizem o motivo (não conectada, com a lista das
+    conectadas; fila cheia; texto longo; sessão sem cliente) e o envio diz onde a mensagem está ("Entregue" ou
+    "Na fila de X, que está trabalhando…"). As ferramentas vêm pré-aprovadas: `permissions.allow` no settings das
+    sessões e `default_tools_approval_mode="approve"` no Codex (conectar já é o consentimento). Cliente aberto à mão
+    no shell usa os comandos `--dot-send`, `--dot-peers` e `--dot-screen` com a mesma porta.
+  - **Entrega sem travar e sem gastar turno.** Cada aviso tem um tipo (`Session.Notice.Kind`): `prompt` (pedido do
+    Dot em nome do usuário, só digitado), `message` (de outra sessão) e `context` (conectou, desconectou,
+    restaurou). Prompt livre: tudo o que está na fila entra digitado num turno só. Claude trabalhando: a fila vai
+    para `<estado>/<id>.inbox` e o hook `inbox` do `estado.sh` (em `PostToolUse`, `PostToolUseFailure` e
+    `UserPromptSubmit`) a devolve como `additionalContext`, no passo seguinte, sem esperar o turno acabar. Passo de
+    subagente (o JSON do hook traz `agent_id`) não leva a caixa: ela é da sessão. Só um lado
+    toma o arquivo (`mv`): o hook, que deixa `<id>.taken-<pid>` com os ids para o Dot marcar como entregue, ou o
+    Dot, que toma de volta antes de digitar. Com os hooks, aviso de contexto nunca é digitado sozinho: vai no próximo
+    passo ou junto da próxima mensagem. Codex e cliente aberto à mão não têm os hooks do Dot: lá o aviso vai
+    digitado quando o prompt fica livre. Limite de 9.000 caracteres por entrega (o Claude Code corta acima de
+    10.000); o resto vai no passo seguinte.
+  - Conexões e conversas ficam em `~/Library/Application Support/Dot/conexoes.json` (0600, 200 mensagens por
+    ligação) e voltam ao abrir, com um aviso de contexto. Mensagem que estava na fila ao fechar vira "não entregue".
+    Instância de teste (`--dir`) não lê nem grava esse arquivo (só com `--links-file`).
+  - Cliente que fechou (só o shell na frente) recusa mensagens novas com o motivo; se outro cliente abrir no lugar,
+    a sessão é desconectada e a fila descartada. Quando uma sessão manda mensagem, a ligação acende na cor da
+    ferramenta por 1,4 s.
 - **Estado das sessões** (`SessionStatus.swift`): no cabeçalho de cada cartão do canvas, depois do nome. Trabalhando =
   ponto na cor do projeto respirando + "Trabalhando"; pronta = cabeçalho com fundo suave na cor do projeto + ponto
   aceso + "Pronta"; pediu permissão, fez pergunta ou falhou = o mesmo em vermelho + "Precisa de você"; parada = nada
@@ -138,7 +161,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   a pasta com kqueue (a mudança chega em poucos ms). Mapa: UserPromptSubmit e PostToolUse = trabalhando; Stop = pronta;
   PermissionRequest (na hora do diálogo; no modo auto só quando o usuário precisa decidir) e Notification de
   permissão = vermelho; StopFailure = vermelho; SessionStart/SessionEnd = parada; PostToolUse de SendMessage acende a
-  ligação. Nenhum hook avisa Esc: o Dot trata a tecla (monitor do `KeyRemapper`): Esc em trabalhando ou vermelho =
+  ligação; `inbox` entrega a caixa de entrada das conexões. Nenhum hook avisa Esc: o Dot trata a tecla (monitor do `KeyRemapper`): Esc em trabalhando ou vermelho =
   parada; Enter no vermelho = trabalhando. "Pronta" vira "parada" quando o usuário foca a sessão ou aperta uma tecla
   nela. Sessão fechada apaga o arquivo; pastas de instâncias que já fecharam são apagadas ao abrir.
 - **Localhost** (`LocalhostView.swift`, `⌘L` ou botão do globo acima do brain): painel à direita (no lugar da
@@ -173,7 +196,11 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   `--open-page <porta>` abre a página no canvas após 3 s; `--empty` fecha todas as sessões (tela vazia);
   `--canvas-keys` abre o workflow com o canvas no teclado; `--brain` abre no brain; `--brain-root <pasta>`
   usa outro brain (teste); `--brain-open <arquivo>` abre uma nota; `--connect-first-two` conecta as 2 primeiras sessões
-  após 8 s (manda mensagens reais para elas); `--test-workflow` faz as 2 primeiras trocarem mensagem;
+  após 8 s; `--test-workflow` faz as 2 primeiras trocarem mensagem pelo `dot_send` (com `--codex-dir`, Claude e Codex);
+  `--test-links` manda uma mensagem à 2ª no meio de um trabalho (entra pelo hook) e testa o aviso junto de um pedido
+  digitado na 1ª; `--test-delivery` manda 3 mensagens de ~4.000 letras à 2ª trabalhando (duas entregas) e desconecta
+  com uma mensagem na caixa de entrada (vira "não entregue"); `--conversation-demo [<png>]` abre o painel de uma conversa de exemplo (e salva o painel em PNG);
+  `--links-file <arquivo>` salva e restaura conexões num arquivo à parte;
   `--test-states` manda pedidos reais às 3 primeiras sessões (trabalhando, pronta, pergunta) e aceita o diálogo de
   confiança de pastas de teste; `--test-esc` aperta Esc na 3ª após 40 s; `--status-log <arquivo>` registra cada mudança
   de estado com o atraso desde o hook; `--snapshots <pasta>` salva um PNG a cada 0,5 s; `--dump-screens <pasta>` grava o
@@ -184,7 +211,8 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - Com o Stage Manager ligado, o Dot fora de foco vira miniatura e o print sai minúsculo: use `--snapshot`.
 - O `claude` roda dentro do shell de login do usuário (`-zsh -i -c claude`), para PATH/nvm/brew resolverem.
   Quando o claude sai, a sessão vira um shell na mesma pasta; quando o shell sai, a sessão fecha.
-- Variáveis `CLAUDE*` do ambiente são removidas antes de iniciar a sessão (`Shell.environment()`).
+- Variáveis `CLAUDE*` e `DOT_*` do ambiente são removidas antes de iniciar a sessão (`Shell.environment()`): um Dot aberto
+  de dentro de uma sessão do Dot herdaria o `DOT_STATUS_FILE` dela, e os hooks escreveriam na pasta da outra instância.
 - Shift+Enter deve mandar ESC+CR (nova linha no prompt do Claude Code) quando o protocolo de teclado do kitty não está ligado.
 - Bell/notificação de uma sessão que não está na frente a marca em laranja (canto do ícone ou célula da grade);
   com o app em segundo plano o ícone do Dock pula.
@@ -197,6 +225,9 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - `Sources/Dot/Usage.swift`, `UsageView.swift`: provedores de uso do plano; anel da lateral e painel.
 - `Sources/Dot/Updater.swift`: atualização automática (Sparkle), ligada só com `SUFeedURL` no Info.plist.
 - `Sources/Dot/FileTree.swift`, `FileExplorerView.swift`, `FileIcons.swift`: árvore vigiada, explorador, ícones.
+- `Sources/Dot/SessionLinks.swift`: ligação, tipos de aviso, caixa de entrada dos hooks, regras das mensagens
+  (`Links`) e histórico salvo (`LinkStore`). `ConversationView.swift`: painel da conversa.
+- `Sources/Dot/SessionBridge.swift`: porta local por sessão e o servidor MCP `dot` (`DotMCP`).
 - `Sources/Dot/WorkflowView.swift`: canvas, cartões, conectores, ligações. O canvas não desenha na CPU: áreas,
   ligações e guias são camadas e a grade (`GridView`) fica atrás, no tamanho da janela; pinça e toque duplo usam o
   zoom nativo do `NSScrollView`.

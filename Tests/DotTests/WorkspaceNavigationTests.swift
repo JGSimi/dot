@@ -115,6 +115,10 @@ final class WorkspaceNavigationTests: XCTestCase {
     func workflowFocus(_ session: Session) { dots.first?.current = session }
     func workflowConnect(_ a: Session, _ b: Session) {}
     func workflowDisconnect(_ a: Session, _ b: Session) {}
+    var connectedAll: [Dot] = []
+    func workflowConnectAll(in dot: Dot) { connectedAll.append(dot) }
+    var messages: [LinkMessage] = []
+    func workflowConversation(_ c: Connection) -> [LinkMessage] { messages }
     func workflowClose(_ session: Session) {}
     func workflowNewSession(in dot: Dot, tool: SessionTool) {}
     func workflowExpand(_ session: Session) {}
@@ -172,5 +176,44 @@ extension WorkspaceNavigationTests {
         XCTAssertTrue(tab.bounds.contains(title.frame))
         XCTAssertTrue(tab.bounds.contains(tool.frame))
         XCTAssertFalse(title.frame.intersects(tool.frame))
+    }
+}
+
+extension WorkspaceNavigationTests {
+    /// A área do dot oferece "Conectar sessões" só enquanto falta ligar alguma; a linha mostra quantas mensagens houve.
+    @MainActor func testCanvasOffersConnectAllAndCountsMessages() throws {
+        _ = NSApplication.shared
+        func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+            view.subviews.compactMap { $0 as? T } + view.subviews.flatMap { views(type, in: $0) }
+        }
+        func connectButton(_ view: WorkflowView) -> TextButton? {
+            views(GroupHeader.self, in: view.canvas).first.flatMap { header in
+                header.layoutSubtreeIfNeeded()
+                return views(TextButton.self, in: header).first { $0.title == "Conectar sessões" }
+            }
+        }
+        let host = LayoutHost()
+        let dot = Dot(directory: URL(fileURLWithPath: "/tmp/project"))
+        let a = Session(directory: dot.directory, handle: "project-1")
+        let b = Session(directory: dot.directory, handle: "project-2", tool: .codex)
+        dot.sessions = [a, b]
+        dot.current = a
+        host.dots = [dot]
+        let view = WorkflowView(frame: NSRect(x: 0, y: 0, width: 1100, height: 720))
+        view.host = host
+        view.reload()
+        XCTAssertEqual(connectButton(view)?.isHidden, false)
+        connectButton(view)?.action?()
+        XCTAssertTrue(host.connectedAll.first === dot)
+
+        host.connections = [Connection(a: a, b: b)]
+        host.messages = [LinkMessage(id: UUID(), from: "project-1", to: "project-2", text: "oi", date: Date(), state: .prompt),
+                         LinkMessage(id: UUID(), from: "project-2", to: "project-1", text: "olá", date: Date(), state: .context)]
+        view.reload()
+        XCTAssertEqual(connectButton(view)?.isHidden, true)
+        let pills = views(WirePill.self, in: view.canvas).filter { !$0.isHidden }
+        let labels = pills.flatMap { views(NSTextField.self, in: $0) }.map(\.stringValue)
+        XCTAssertEqual(labels, ["2 mensagens"])
+        view.detachAll()
     }
 }

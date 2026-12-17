@@ -1,24 +1,5 @@
 import AppKit
 
-/// Ligação entre duas sessões (sem direção).
-struct Connection {
-    let a: Session
-    let b: Session
-    func involves(_ s: Session) -> Bool { a === s || b === s }
-    func other(_ s: Session) -> Session { a === s ? b : a }
-    @MainActor var waitingLabel: String? {
-        let pending = [a, b].filter { session in
-            session.pendingNotices.contains { $0.peerID == other(session).statusID }
-        }
-        guard let first = pending.first else { return nil }
-        if pending.count == 2 { return "Aguardando as duas sessões" }
-        let name = a.tool == b.tool ? first.handle : first.tool.name
-        return "Aguardando " + name
-    }
-
-    func same(_ x: Session, _ y: Session) -> Bool { (a === x && b === y) || (a === y && b === x) }
-}
-
 protocol WorkflowHost: AnyObject {
     var dots: [Dot] { get }
     var currentSession: Session? { get }
@@ -26,6 +7,10 @@ protocol WorkflowHost: AnyObject {
     func workflowFocus(_ session: Session)
     func workflowConnect(_ a: Session, _ b: Session)
     func workflowDisconnect(_ a: Session, _ b: Session)
+    /// Liga todas as sessões do dot entre si.
+    func workflowConnectAll(in dot: Dot)
+    /// Mensagens trocadas pela ligação, da mais antiga para a mais nova.
+    func workflowConversation(_ c: Connection) -> [LinkMessage]
     func workflowClose(_ session: Session)
     func workflowNewSession(in dot: Dot, tool: SessionTool)
     /// Sai do canvas com a sessão ocupando a janela toda.
@@ -37,7 +22,9 @@ enum CanvasStyle {
     static let grid: CGFloat = 24
     // Espaço para afastar o zoom sem encostar nas bordas superior e esquerda.
     static let layoutInset = grid * 200
-    static let cardSize = NSSize(width: 576, height: 384)
+    static let cardSize = NSSize(width: 816, height: 552)
+    /// Tamanho padrão até a 0.3.4: cartão salvo assim volta no tamanho novo, reorganizado.
+    static let legacyCardSize = NSSize(width: 576, height: 384)
     static let cardRadius: CGFloat = 14
     static let groupPadding: CGFloat = 20
     static let groupTop: CGFloat = 56
@@ -729,11 +716,16 @@ final class WorkflowCanvas: NSView {
             let header = groups[gid] ?? {
                 let h = GroupHeader()
                 h.onAdd = { [weak self, weak dot] tool in if let dot { self?.host?.workflowNewSession(in: dot, tool: tool) } }
+                h.onConnectAll = { [weak self, weak dot] in if let dot { self?.host?.workflowConnectAll(in: dot) } }
                 addSubview(h, positioned: .below, relativeTo: portLayer)
                 groups[gid] = h
                 return h
             }()
-            header.update(name: dot.name, count: dot.sessions.count, color: Theme.accent(for: dot.name))
+            let live = dot.sessions.filter { !$0.exited }
+            let missing = live.enumerated().contains { i, a in
+                live.dropFirst(i + 1).contains { b in !connections.contains { $0.same(a, b) } }
+            }
+            header.update(name: dot.name, count: dot.sessions.count, color: Theme.accent(for: dot.name), canConnectAll: missing)
             for (i, s) in dot.sessions.enumerated() {
                 let id = ObjectIdentifier(s)
                 let card = cards[id] ?? {
@@ -1097,7 +1089,9 @@ final class WorkflowCanvas: NSView {
             for p in [g.p1, g.p2] { ends.addEllipse(in: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)) }
             e.path = ends
             e.fillColor = color
-            pill.set(text: hot ? "Desconectar" : (waiting ?? "Conectadas"), hot: hot)
+            let total = host?.workflowConversation(c).count ?? 0
+            let idle = total == 0 ? "Conectadas" : (total == 1 ? "1 mensagem" : "\(total) mensagens")
+            pill.set(text: hot ? "Ver conversa" : (waiting ?? idle), hot: hot)
             pill.setFrameOrigin(NSPoint(x: g.mid.x - pill.frame.width / 2, y: g.mid.y - pill.frame.height / 2))
         }
         // Ligação sendo feita.
@@ -1248,18 +1242,40 @@ final class WorkflowCanvas: NSView {
             return
         }
         if let i = connection(near: p) {
-            let c = connections[i]
-            let menu = NSMenu()
-            let title = NSMenuItem(title: "\(c.a.handle) e \(c.b.handle) conversam entre si", action: nil, keyEquivalent: "")
-            title.isEnabled = false
-            menu.addItem(title)
-            menu.addItem(.separator())
-            menu.addItem(ClosureMenuItem("Desconectar \(c.a.handle) e \(c.b.handle)") { [weak self] in self?.host?.workflowDisconnect(c.a, c.b) })
-            menu.popUp(positioning: nil, at: p, in: self)
+            if event.type == .rightMouseDown || event.modifierFlags.contains(.control) { wireMenu(i, at: p) } else { showConversation(i) }
             return
         }
         if event.clickCount == 2 { workflow?.fitAll(animated: true); return }
         beginPan(event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if !linkByClick, let i = connection(near: p) { wireMenu(i, at: p); return }
+        super.rightMouseDown(with: event)
+    }
+
+    let conversation = ConversationPopover()
+
+    /// Abre a conversa da ligação junto do meio dela.
+    func showConversation(_ i: Int) {
+        guard i < connections.count, let g = geometry(connections[i]) else { return }
+        let c = connections[i]
+        conversation.show(c, at: NSRect(x: g.mid.x - 1, y: g.mid.y - 12, width: 2, height: 24), in: self,
+                          messages: { [weak self] in self?.host?.workflowConversation(c) ?? [] },
+                          disconnect: { [weak self] in self?.host?.workflowDisconnect(c.a, c.b) })
+    }
+
+    private func wireMenu(_ i: Int, at p: NSPoint) {
+        let c = connections[i]
+        let menu = NSMenu()
+        let title = NSMenuItem(title: "\(c.a.handle) e \(c.b.handle) conversam entre si", action: nil, keyEquivalent: "")
+        title.isEnabled = false
+        menu.addItem(title)
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem("Ver conversa") { [weak self] in self?.showConversation(i) })
+        menu.addItem(ClosureMenuItem("Desconectar \(c.a.handle) e \(c.b.handle)") { [weak self] in self?.host?.workflowDisconnect(c.a, c.b) })
+        menu.popUp(positioning: nil, at: p, in: self)
     }
 
     override func mouseDragged(with event: NSEvent) { pan(event) }
@@ -1451,6 +1467,8 @@ final class PortView: NSView {
 
 final class GroupHeader: NSView {
     var onAdd: ((SessionTool) -> Void)?
+    var onConnectAll: (() -> Void)?
+    private let connectAll = TextButton(symbol: "link", title: "Conectar sessões")
     private let chip = CALayer()
     private let name = NSTextField(labelWithString: "")
     private let count = NSTextField(labelWithString: "")
@@ -1471,12 +1489,17 @@ final class GroupHeader: NSView {
             guard let self, let onAdd = self.onAdd else { return }
             SessionTool.choose(at: self.add, action: onAdd)
         }
-        addSubview(name); addSubview(count); addSubview(add)
+        connectAll.action = { [weak self] in self?.onConnectAll?() }
+        connectAll.toolTip = "Conecta todas as sessões deste dot entre si, para conversarem pelo dot_send"
+        addSubview(name); addSubview(count); addSubview(connectAll); addSubview(add)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(name n: String, count c: Int, color: NSColor) {
+    private var wantsConnectAll = false
+
+    func update(name n: String, count c: Int, color: NSColor, canConnectAll: Bool = false) {
+        wantsConnectAll = canConnectAll
         name.stringValue = n
         name.lineBreakMode = .byTruncatingMiddle
         name.toolTip = n
@@ -1492,9 +1515,14 @@ final class GroupHeader: NSView {
         CATransaction.commit()
         add.sizeToFit()
         add.frame.origin = NSPoint(x: bounds.width - add.frame.width, y: (bounds.height - 26) / 2)
+        connectAll.sizeToFit()
+        connectAll.frame.origin = NSPoint(x: add.frame.minX - connectAll.frame.width - 6, y: (bounds.height - 26) / 2)
         count.sizeToFit()
         name.sizeToFit()
-        let limit = max(0, add.frame.minX - count.frame.width - 46)
+        // Sem espaço para o nome, o botão some: as sessões continuam conectáveis pelos pontos azuis e pela corrente.
+        connectAll.isHidden = !wantsConnectAll || connectAll.frame.minX - count.frame.width - 46 < 100
+        let right = connectAll.isHidden ? add.frame.minX : connectAll.frame.minX
+        let limit = max(0, right - count.frame.width - 46)
         name.frame = NSRect(x: 26, y: (bounds.height - name.frame.height) / 2, width: min(limit, name.frame.width), height: name.frame.height)
         count.frame.origin = NSPoint(x: name.frame.maxX + 8, y: (bounds.height - count.frame.height) / 2)
     }

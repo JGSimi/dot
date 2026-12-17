@@ -36,7 +36,8 @@ enum Shell {
                 encoder.outputFormatting = .withoutEscapingSlashes
                 return String(decoding: try! encoder.encode(value), as: UTF8.self)
             }
-            let config = "mcp_servers.dot={command=\(toml(binary)),args=\(toml(arguments))}"
+            // As ferramentas do Dot só alcançam sessões que o usuário conectou: sem pedir aprovação a cada uso.
+            let config = "mcp_servers.dot={command=\(toml(binary)),args=\(toml(arguments)),default_tools_approval_mode=\"approve\"}"
             command = "codex --no-daemon --add-dir \(brain) -c \(quote(config))"
         }
         let resume = tool == .claude ? " --resume" : " resume"
@@ -55,6 +56,9 @@ enum Shell {
         for key in env.keys where key.hasPrefix("CLAUDE") || key.hasPrefix("CLAUDECODE") {
             env.removeValue(forKey: key)
         }
+        // Dot aberto de dentro de uma sessão do Dot: a variável herdada ganharia da nova (a primeira vence),
+        // e os hooks escreveriam o estado na pasta da outra instância.
+        for key in env.keys where key.hasPrefix("DOT_") { env.removeValue(forKey: key) }
         env.removeValue(forKey: "CODEX_THREAD_ID")
         env.removeValue(forKey: "SWIFTTERM_FORCE_CVDISPLAYLINK")
         env.removeValue(forKey: "CODEX_INTERNAL_ORIGINATOR_OVERRIDE")

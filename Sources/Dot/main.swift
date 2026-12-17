@@ -17,6 +17,20 @@ if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--dot-send" {
     exit(reply.isError ? 1 : 0)
 }
 
+// Os mesmos pedidos do servidor MCP, para o cliente aberto à mão no shell da sessão.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--dot-peers" {
+    let reply = SessionBridge.send(.init(action: .peers), to: CommandLine.arguments[2])
+    print(reply.text)
+    exit(reply.isError ? 1 : 0)
+}
+
+if (4...5).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "--dot-screen" {
+    let lines = CommandLine.arguments.count == 5 ? Int(CommandLine.arguments[4]) : nil
+    let reply = SessionBridge.send(.init(action: .screen, to: CommandLine.arguments[3], lines: lines), to: CommandLine.arguments[2])
+    print(reply.text)
+    exit(reply.isError ? 1 : 0)
+}
+
 // Em tela cheia o relógio da NSView pode espaçar os quadros do terminal.
 // O SwiftTerm consulta esta opção ao ligar cada terminal à janela.
 setenv("SWIFTTERM_FORCE_CVDISPLAYLINK", "1", 0)
