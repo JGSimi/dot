@@ -8,6 +8,8 @@ final class SessionBarView: NSView {
     var onSelect: ((Session) -> Void)?
     var onClose: ((Session) -> Void)?
     var onNew: ((SessionTool) -> Void)?
+    var onPin: ((Session) -> Void)?
+    private weak var dot: Dot?
     var onCanvas: (() -> Void)?
 
     private let dotLabel = NSTextField(labelWithString: "")
@@ -67,11 +69,12 @@ final class SessionBarView: NSView {
 
     func titleChanged(_ session: Session) {
         guard !isHidden, let index = pills.firstIndex(where: { $0.session === session }) else { return }
-        pills[index].update(session: session, number: index + 1, active: session === activeSession)
+        pills[index].update(session: session, number: index + 1, active: session === activeSession, closable: dot?.canClose(session) ?? true)
         needsLayout = true
     }
 
     func reload(dot: Dot?) {
+        self.dot = dot
         dotLabel.stringValue = dot?.name ?? ""
         dotLabel.toolTip = dot?.directory.path
         if activeSession !== dot?.current {
@@ -84,11 +87,12 @@ final class SessionBarView: NSView {
             let p = SessionPill()
             p.onSelect = { [weak self] s in self?.onSelect?(s) }
             p.onClose = { [weak self] s in self?.onClose?(s) }
+            p.onPin = { [weak self] s in self?.onPin?(s) }
             tabs.addSubview(p)
             pills.append(p)
         }
         for (i, (p, s)) in zip(pills, sessions).enumerated() {
-            p.update(session: s, number: i + 1, active: s === dot?.current)
+            p.update(session: s, number: i + 1, active: s === dot?.current, closable: dot?.canClose(s) ?? true)
         }
         needsLayout = true
     }
@@ -128,7 +132,9 @@ final class SessionPill: HoverView {
     private(set) var session: Session?
     var onSelect: ((Session) -> Void)?
     var onClose: ((Session) -> Void)?
+    var onPin: ((Session) -> Void)?
     private var active = false
+    private var closable = true
 
     private let tool = SessionTool.claude.label(size: 11.5)
     private let number = NSTextField(labelWithString: "")
@@ -159,7 +165,8 @@ final class SessionPill: HoverView {
         return 10 + number.frame.width + 6 + tool.frame.width + 6 + min(title.frame.width, 184) + 30 + 13
     }
 
-    func update(session: Session, number n: Int, active: Bool) {
+    func update(session: Session, number n: Int, active: Bool, closable: Bool = true) {
+        self.closable = closable
         self.session = session
         self.active = active
         number.stringValue = n <= 9 ? "⌘\(n)" : "\(n)"
@@ -167,13 +174,13 @@ final class SessionPill: HoverView {
         tool.textColor = session.tool.color
         tool.sizeToFit()
         title.stringValue = session.taskTitle ?? session.handle
-        toolTip = [session.tool.name, session.handle, session.taskTitle, session.activity.label]
+        toolTip = [session.tool.name, session.handle, session.taskTitle, session.activity.label, session.pinned ? "Fixa" : nil, session.asleep ? "Fechada" : nil]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         setAccessibilityLabel(toolTip)
         switch session.activity {
         case .attention: attention.backgroundColor = SessionCard.attentionRed.cgColor
         case .ready: attention.backgroundColor = Theme.ready.cgColor
-        case .working: attention.backgroundColor = Theme.accent(for: session.directory.lastPathComponent).cgColor
+        case .working: attention.backgroundColor = Theme.accent(for: Dot.name(for: session.directory)).cgColor
         case .idle: attention.backgroundColor = (session.needsAttention ? Theme.caret : session.tool.color).cgColor
         }
         refreshHighlight()
@@ -184,7 +191,7 @@ final class SessionPill: HoverView {
         highlight.backgroundColor = NSColor(white: 1, alpha: active ? 0.11 : (hovering ? 0.05 : 0)).cgColor
         number.textColor = Theme.textSecondary
         title.textColor = active || hovering ? Theme.textPrimary : Theme.textSecondary
-        close.isHidden = !(active || hovering)
+        close.isHidden = !closable || !(active || hovering)
     }
 
     override func layout() {
@@ -216,13 +223,14 @@ final class SessionPill: HoverView {
 
     /// Botão do meio fecha, como numa aba de navegador.
     override func otherMouseUp(with event: NSEvent) {
-        if event.buttonNumber == 2, let s = session { onClose?(s) }
+        if event.buttonNumber == 2, closable, let s = session { onClose?(s) }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let s = session else { return nil }
         let m = NSMenu()
-        m.addItem(ClosureMenuItem("Fechar sessão") { [weak self] in self?.onClose?(s) })
+        m.addItem(ClosureMenuItem(s.pinned ? "Desafixar sessão" : "Fixar sessão") { [weak self] in self?.onPin?(s) })
+        if closable { m.addItem(ClosureMenuItem("Fechar sessão") { [weak self] in self?.onClose?(s) }) }
         return m
     }
 }
@@ -232,6 +240,7 @@ final class SwitchHUD: NSView {
     private let blur = NSVisualEffectView()
     private let badge = CALayer()
     private let letter = NSTextField(labelWithString: "")
+    private let house = NSImageView.house(size: 15)
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
     private var hideWork: DispatchWorkItem?
@@ -262,7 +271,7 @@ final class SwitchHUD: NSView {
         subtitle.textColor = Theme.textSecondary
         subtitle.alignment = .left
         subtitle.lineBreakMode = .byTruncatingTail
-        for v in [letter, title, subtitle] { blur.addSubview(v) }
+        for v in [letter, house, title, subtitle] as [NSView] { blur.addSubview(v) }
         alphaValue = 0
         isHidden = true
     }
@@ -275,6 +284,8 @@ final class SwitchHUD: NSView {
         let n = (dot.sessions.firstIndex { $0 === session } ?? 0) + 1
         badge.backgroundColor = Theme.accent(for: dot.name).cgColor
         letter.stringValue = String(dot.name.filter { $0.isLetter || $0.isNumber }.prefix(1)).uppercased()  // check-ui: ok (monograma de uma letra)
+        letter.isHidden = dot.isGlobal
+        house.isHidden = !dot.isGlobal
         title.stringValue = dot.name
         // Sem repetir: o nome da tarefa só entra quando o claude já deu um.
         let position = dot.sessions.count > 1 ? "\(n) de \(dot.sessions.count) sessões" : ""
@@ -311,6 +322,7 @@ final class SwitchHUD: NSView {
         CATransaction.commit()
         letter.sizeToFit()
         letter.frame = NSRect(x: 12, y: (h - letter.frame.height) / 2, width: 36, height: letter.frame.height)
+        house.frame = NSRect(x: 12, y: 12, width: 36, height: 36)
         title.frame = NSRect(x: 58, y: 31, width: w - 72, height: 20)
         subtitle.frame = NSRect(x: 58, y: 11, width: w - 72, height: 16)
     }

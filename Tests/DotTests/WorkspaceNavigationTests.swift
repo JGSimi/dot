@@ -98,12 +98,18 @@ final class WorkspaceNavigationTests: XCTestCase {
         view.setRecent(url)
         view.layoutSubtreeIfNeeded()
         let buttons = view.subviews.compactMap { $0 as? TextButton }
-        XCTAssertEqual(buttons.count, 3)
-        for button in buttons { XCTAssertTrue(view.bounds.contains(button.frame)) }
-        XCTAssertFalse(buttons[1].frame.intersects(buttons[2].frame))
+        XCTAssertEqual(buttons.count, 5)
+        for (i, button) in buttons.enumerated() {
+            XCTAssertTrue(view.bounds.contains(button.frame), button.title)
+            for other in buttons.dropFirst(i + 1) { XCTAssertFalse(button.frame.intersects(other.frame), button.title) }
+        }
+        var created = 0
+        view.onCreate = { created += 1 }
+        XCTAssertTrue(buttons[1].accessibilityPerformPress())
+        XCTAssertEqual(created, 1)
         var chosen: [SessionTool] = []
         view.onOpenRecent = { folder, tool in XCTAssertEqual(folder, url); chosen.append(tool) }
-        for button in buttons.dropFirst() { XCTAssertTrue(button.accessibilityPerformPress()) }
+        for button in buttons.suffix(2) { XCTAssertTrue(button.accessibilityPerformPress()) }
         XCTAssertEqual(chosen, [.codex, .claude])
     }
 }
@@ -120,6 +126,8 @@ final class WorkspaceNavigationTests: XCTestCase {
     var messages: [LinkMessage] = []
     func workflowConversation(_ c: Connection) -> [LinkMessage] { messages }
     func workflowClose(_ session: Session) {}
+    func workflowTogglePin(_ session: Session) {}
+    func workflowTogglePin(_ dot: Dot) {}
     func workflowNewSession(in dot: Dot, tool: SessionTool) {}
     func workflowExpand(_ session: Session) {}
 }

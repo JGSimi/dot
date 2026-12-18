@@ -26,6 +26,13 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     private(set) var title = ""
     var needsAttention = false
     private(set) var exited = false
+    /// Fixa: fechar encerra o processo, mas o cartão fica e reabre a mesma conversa.
+    var pinned = false
+    /// Fechada e guardada, sem processo. Reabrir troca por uma sessão nova no mesmo lugar.
+    private(set) var asleep = false
+    private var savedTitle: String?
+    /// Pedido para reabrir (`true` = conversa nova em vez da guardada).
+    var onWake: ((Session, Bool) -> Void)?
     /// Id do arquivo de estado (`SessionStatus`); novo a cada sessão, então estado de outra não se mistura.
     let statusID = UUID().uuidString
     /// Claude e Codex sinalizam mudanças de estado pela sequência OSC 7501.
@@ -73,6 +80,7 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
 
     /// Chamar depois que o terminal já está na tela com o tamanho certo (o PTY nasce com esse tamanho).
     func start(conversation: UUID? = nil, picker: Bool = false) {
+        let conversation = resumable(conversation)
         self.conversation = conversation
         self.picker = picker
         let cmd = Shell.sessionCommand(tool: tool, name: handle, port: bridge.name, conversation: conversation, picker: picker)
@@ -100,6 +108,42 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
         timer.resume()
     }
 
+    /// Conversa do Claude que nunca recebeu mensagem não fica em disco: retomar daria erro e deixaria só o shell.
+    private func resumable(_ id: UUID?) -> UUID? {
+        guard let id, tool != .claude || ClaudeStatusLine.hasConversation(id) else { return nil }
+        return id
+    }
+
+    /// Em vez de `start`: a sessão fica no lugar, sem processo, com a conversa guardada para reabrir.
+    func sleep(conversation: UUID?) {
+        self.conversation = resumable(conversation)
+        asleep = true
+        exited = true
+        clientRunning = false
+        let view = SleepView(session: self)
+        view.frame = terminal.bounds
+        view.autoresizingMask = [.width, .height]
+        terminal.addSubview(view)
+    }
+
+    /// Reabrir troca esta sessão por outra: espera o clique ou a tecla terminar, para não chegar ao terminal novo.
+    func requestWake(fresh: Bool) {
+        DispatchQueue.main.async { [self] in onWake?(self, fresh) }
+    }
+
+    /// O que salvar para reabrir esta sessão no mesmo lugar, com a mesma conversa.
+    func location(selected: Bool) -> SessionLocation {
+        SessionLocation(directory: directory, tool: tool, conversation: conversation, handle: handle, frame: canvasFrame,
+                        selected: selected, picker: picker, pinned: pinned ? true : nil, asleep: asleep ? true : nil,
+                        title: cleanTitle ?? savedTitle)
+    }
+
+    /// Estado que vem da lista salva, antes de iniciar.
+    func restore(_ location: SessionLocation) {
+        pinned = location.pinned == true
+        savedTitle = location.title
+    }
+
     func observe(_ client: SessionProcess) {
         guard !exited else { return }
         if !clientRunning {
@@ -110,6 +154,7 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
         let replaced = changed || (clientPID != nil && clientPID != client.pid)
         clientPID = client.pid
         if replaced {
+            savedTitle = nil
             openedFromShell = true
             tool = client.tool
             conversation = nil
@@ -132,10 +177,13 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
         onClientChange?(self)
     }
 
-    /// Nome da tarefa sem o símbolo de status nem o título padrão do cliente.
-    var taskTitle: String? {
+    /// Nome da tarefa para mostrar; numa sessão fechada e guardada, o último que ela teve.
+    var taskTitle: String? { asleep ? savedTitle : exited ? nil : cleanTitle }
+
+    /// Título do terminal sem o símbolo de status nem o título padrão do cliente.
+    private var cleanTitle: String? {
         let cleaned = title.drop { !$0.isLetter && !$0.isNumber }.trimmingCharacters(in: .whitespaces)
-        if cleaned.isEmpty || (tool == .codex && cleaned == directory.lastPathComponent) || cleaned == "Claude Code" || cleaned == "Codex" || cleaned == "OpenAI Codex" || cleaned == handle || exited { return nil }
+        if cleaned.isEmpty || (tool == .codex && cleaned == directory.lastPathComponent) || cleaned == "Claude Code" || cleaned == "Codex" || cleaned == "OpenAI Codex" || cleaned == handle { return nil }
         return cleaned
     }
 
@@ -192,6 +240,10 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let esc = event.keyCode == 53 && mods.isEmpty
         let enter = (event.keyCode == 36 || event.keyCode == 76) && mods.isEmpty
+        if asleep {
+            if enter { requestWake(fresh: false) }
+            return
+        }
         switch activity {
         case .ready: setActivity(.idle, persist: true, reason: "tecla")
         case .working where esc: setActivity(.idle, persist: true, reason: "Esc")
@@ -239,7 +291,29 @@ final class Dot {
     /// Arquivo aberto na pré-visualização deste dot (cada dot lembra o seu).
     var previewURL: URL?
 
+    /// Fixo: continua na lateral com as sessões fechadas (a última fica guardada em vez de sumir).
+    var pinned = false
+
     init(directory: URL) { self.directory = directory }
+
+    /// Sessões sem projeto rodam na pasta pessoal, num dot só delas.
+    nonisolated static let home = FileManager.default.homeDirectoryForCurrentUser
+    nonisolated static func isGlobal(_ directory: URL) -> Bool { directory.standardizedFileURL.path == home.standardizedFileURL.path }
+    nonisolated static func name(for directory: URL) -> String { isGlobal(directory) ? "Global" : directory.lastPathComponent }
+    var isGlobal: Bool { Self.isGlobal(directory) }
+
+    /// Dono de um arquivo ou servidor. A pasta pessoal contém todos os projetos: o dot global só responde por ela mesma.
+    nonisolated static func contains(_ path: String, in directory: URL) -> Bool {
+        let root = directory.standardizedFileURL.path
+        return path == root || (!isGlobal(directory) && path.hasPrefix(root + "/"))
+    }
+
+    /// Fechar esta sessão a guarda em vez de tirar do dot.
+    func keeps(_ session: Session) -> Bool { session.pinned || (pinned && sessions.count == 1) }
+    /// Guardada e já fechada: não há mais o que fechar (para tirar, desafixar antes).
+    func canClose(_ session: Session) -> Bool { !session.asleep || !keeps(session) }
+    /// Todas as sessões fechadas e guardadas.
+    var asleep: Bool { !sessions.isEmpty && sessions.allSatisfy(\.asleep) }
 
     /// Contador para nomes de sessão (`dot-1`, `dot-2`…); não reaproveita números.
     var nextHandleNumber = 1
@@ -247,7 +321,7 @@ final class Dot {
     /// Árvore de arquivos, criada só quando o explorador é aberto neste dot.
     private(set) lazy var tree = FileTree(directory: directory)
 
-    var name: String { directory.lastPathComponent }
+    var name: String { Self.name(for: directory) }
     var needsAttention: Bool { sessions.contains { $0.needsAttention } }
     var currentIndex: Int? { sessions.firstIndex { $0 === current } }
 }

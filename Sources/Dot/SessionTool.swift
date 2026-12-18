@@ -46,4 +46,9 @@ struct SessionLocation: Codable, Equatable {
     var frame: NSRect?
     var selected = false
     var picker = false
+    // Opcionais: a lista salva por versões anteriores não tem estes campos e precisa continuar abrindo.
+    var pinned: Bool?
+    /// Fechada, mas guardada (sessão fixa ou última de um dot fixo): volta sem processo, pronta para reabrir.
+    var asleep: Bool?
+    var title: String?
 }
