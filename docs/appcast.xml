@@ -4,13 +4,13 @@
     <title>Dot</title>
     <link>https://jgsimi.github.io/dot/appcast.xml</link>
     <item>
-      <title>Dot 0.4.1</title>
-      <pubDate>Fri, 18 Dec 2026 12:25:04 +0000</pubDate>
-      <sparkle:version>38</sparkle:version>
-      <sparkle:shortVersionString>0.4.1</sparkle:shortVersionString>
+      <title>Dot 0.5.0</title>
+      <pubDate>Fri, 18 Dec 2026 13:16:53 +0000</pubDate>
+      <sparkle:version>42</sparkle:version>
+      <sparkle:shortVersionString>0.5.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[Lateral em pontos, no mesmo visual do céu: ícones, projetos, sessões e uso do plano. Segurando ⌘, os números das sessões mostram qual precisa de você.]]></description>
-      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.4.1/Dot.dmg" type="application/octet-stream" sparkle:edSignature="KDUBd9jRGGUGieEiPq24DT29/hxvsjTw+86uqMVei9nn8msgL+esnGNV+92XEFsUJ6h6O6O4S7GyUv6Hm1xFDg==" length="7509098" />
+      <description><![CDATA[<ul><li>Cada tela tem seu fundo de pontos: galáxia no brain, radar no localhost, dunas nos arquivos, salto no espaço na busca e lua na sessão guardada.</li><li>No canvas, ⌃⇥ tira a sessão do foco, para voltar a trocar com Tab.</li><li>Com uma sessão em foco, a rolagem fica nela quando o mouse está dentro e no canvas quando está fora.</li><li>Quando houver versão nova, um botão laranja aparece na lateral: clique para atualizar na hora.</li></ul>]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.5.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="ab15GIkPco8v0bucd0QkDpJ/R9ukGVJNw1Vx6gn4Pxol9Xo8tKd4Gg9SmI5gTjdeMiITTM2rEeZt8XhScCupCg==" length="7569346" />
     </item>
   </channel>
 </rss>
