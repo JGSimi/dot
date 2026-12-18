@@ -118,14 +118,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         explorer.onMention = { [weak self] text in
             guard let t = self?.currentSession?.terminal else { return }
             if self?.isBrain == true { self?.exitBrain() }
+            self?.workflow?.canvas.focusItem(nil)
+            self?.workflow?.canvas.clearNothingFocused()
             t.send(txt: text)
             self?.window?.makeFirstResponder(t)
+            self?.refresh()
         }
         explorer.onPreview = { [weak self] url in self?.showPreview(url) }
         preview.frame = NSRect(x: bounds.width, y: 0, width: previewWidth, height: bounds.height)
         preview.autoresizingMask = [.minXMargin, .height]
         preview.isHidden = true
         preview.onClose = { [weak self] in self?.closePreview(nil) }
+        preview.onOpenFile = { [weak self] url in self?.showPreview(url) }
         preview.onResize = { [weak self] dx in
             guard let self else { return }
             self.previewWidth = min(max(self.preview.frame.width + dx, PreviewView.minWidth),
@@ -344,6 +348,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                                                 charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) { NSApp.postEvent(e, atStart: false) }
                 }
             }
+        }
+        if let i = args.firstIndex(of: "--test-file"), i + 1 < args.count {  // depuração: abre o arquivo no canvas, edita, muda por fora, gera conflito e fecha com ⌘W
+            testFile(URL(fileURLWithPath: args[i + 1]).standardizedFileURL)
         }
         if args.contains("--files") {  // depuração: abre o explorador de arquivos
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.toggleExplorer(nil) }
@@ -658,7 +665,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if dot.current == nil || location?.selected == true { dot.current = s }
         launch(s, location: location, picker: picker)
         if location == nil {
-            workflow?.canvas.focusPage(nil)
+            workflow?.canvas.focusItem(nil)
             workflow?.canvas.clearNothingFocused()
             select(s, in: dot, feedback: true)
             workflow?.reveal(s)
@@ -773,7 +780,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// `feedback`: mostra o aviso de troca (atalhos e lateral; cliques na barra já são visíveis).
     func select(_ session: Session, in dot: Dot, feedback: Bool = false) {
         if feedback {
-            workflow?.canvas.focusPage(nil)
+            workflow?.canvas.focusItem(nil)
             workflow?.canvas.clearNothingFocused()
         }
         let changed = session !== currentSession
@@ -794,7 +801,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         if isWorkflow && feedback { workflow?.reveal(session) }
         if isBrain && feedback { exitBrain() }
-        if search == nil { window?.makeFirstResponder(session.terminal) }
+        // Com um arquivo ou página em foco, uma troca que a pessoa não pediu não leva o teclado para a sessão.
+        if search == nil, workflow?.canvas.focusedItem == nil { window?.makeFirstResponder(session.terminal) }
         let previewChanged = syncPreview()
         refresh()
         save()
@@ -813,6 +821,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// Fecha as sessões do dot. As fixas (ou, num dot fixo sem nenhuma, a atual) ficam guardadas, e o dot com elas.
     func close(_ dot: Dot) {
         guard dot.sessions.contains(where: dot.canClose) else { NSSound.beep(); return }
+        workflow?.canvas.focusItem(nil)
         var kept = dot.sessions.filter(\.pinned)
         if dot.pinned, kept.isEmpty, let s = dot.current ?? dot.sessions.first { kept = [s] }
         for s in dot.sessions where !kept.contains(where: { $0 === s }) {
@@ -871,7 +880,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let s = makeSession(in: dot, tool: location.tool, at: i, restoring: location)
         if dot.current === old { dot.current = s }
         if focus {  // o clique no fundo ou numa página tinha tirado o foco das sessões
-            workflow?.canvas.focusPage(nil)
+            workflow?.canvas.focusItem(nil)
             workflow?.canvas.clearNothingFocused()
         }
         // O cartão dá o tamanho certo ao terminal antes de o processo nascer.
@@ -904,9 +913,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         dropPending(of: session)
         session.terminal.removeFromSuperview()
         dot.sessions.remove(at: si)
+        // Quem está escrevendo num arquivo quando a sessão acaba continua nele.
+        let moving = workflow?.canvas.focusedItem == nil
 
         if dot.sessions.isEmpty {
             dots.remove(at: di)
+            closeFiles(of: dot)
             if dots.isEmpty {
                 currentDot = nil
                 dot.current = nil
@@ -920,10 +932,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                 layoutPanels(animated: false)
                 return
             }
-            if currentDot === dot { select(dots[min(di, dots.count - 1)], feedback: true) } else { refresh() }
+            if currentDot === dot { select(dots[min(di, dots.count - 1)], feedback: moving) } else { refresh() }
         } else {
             if dot.current === session { dot.current = dot.sessions[min(si, dot.sessions.count - 1)] }
-            if currentDot === dot, let s = dot.current { select(s, in: dot, feedback: true) } else { refresh() }
+            if currentDot === dot, let s = dot.current { select(s, in: dot, feedback: moving) } else { refresh() }
         }
         save()
     }
@@ -1074,7 +1086,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     @objc func togglePinnedDot(_ sender: Any?) { if let d = currentDot { workflowTogglePin(d) } }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let focused = isBrain ? nil : workflow?.canvas.focusedItem
         switch item.action {
+        case #selector(closeSession(_:)):
+            item.title = focused is OpenFile ? "Fechar arquivo" : focused != nil ? "Fechar página" : "Fechar sessão"
+            return focused != nil || currentSession != nil
+        case #selector(closePreview(_:)):
+            return focused is OpenFile || currentDot?.previewURL != nil
         case #selector(togglePinnedSession(_:)):
             item.title = currentSession?.pinned == true ? "Desafixar sessão" : "Fixar sessão"
             return currentSession != nil
@@ -1096,7 +1114,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         addSession(directory: directory, tool: tool, picker: picker)
     }
 
+    /// ⌘W: o arquivo ou a página em foco; sem nenhum, a sessão.
     @objc func closeSession(_ sender: Any?) {
+        if let canvas = workflow?.canvas, !isBrain, let item = canvas.focusedItem { canvas.closeItem(item); return }
         if let s = currentSession { close(s) }
     }
 
@@ -1233,7 +1253,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         localhost.stop()
         refresh()
         layoutPanels(animated: animated)
-        if let s = currentSession, !isBrain { window?.makeFirstResponder(s.terminal) }
+        if !isBrain { focusCurrent() }
+    }
+
+    /// O teclado volta para o que está em foco: o arquivo ou a página do canvas, ou a sessão atual.
+    private func focusCurrent() {
+        if let canvas = workflow?.canvas, let item = canvas.focusedItem { canvas.focusItem(item) }
+        else if let s = currentSession { window?.makeFirstResponder(s.terminal) }
     }
 
 
@@ -1247,23 +1273,96 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     // MARK: - Pré-visualização
 
-    func showPreview(_ url: URL) {
-        if localhostOpen { closeLocalhost(animated: false) }
-        guard let d = currentDot else { return }
+    /// Abre o arquivo para ler e editar: um cartão no canvas ou, com a sessão expandida, o painel ao lado dela.
+    func showPreview(_ source: URL) {
+        let url = source.standardizedFileURL
+        guard let current = currentDot else { return }
         if isBrain { exitBrain() }
-        let wasOpen = d.previewURL != nil
+        if let canvas = workflow?.canvas {
+            let owner = dots.filter { Dot.contains(url.path, in: $0.directory) }.max { $0.directory.path.count < $1.directory.path.count }
+            canvas.openFile(url, near: owner ?? current)
+            return
+        }
+        if localhostOpen { closeLocalhost(animated: false) }
+        let wasOpen = current.previewURL != nil
         if !wasOpen { makeRoom(forRightPanel: previewWidth) }
-        d.previewURL = url
+        current.previewURL = url
         _ = syncPreview()
         layoutPanels(animated: !wasOpen)
     }
 
+    func workflowOpenFile(_ url: URL) { showPreview(url) }
+
+    private func testFile(_ url: URL) {
+        func disk() -> String { ((try? String(contentsOf: url, encoding: .utf8)) ?? "-").prefix(40).replacingOccurrences(of: "\n", with: "⏎") }
+        func log(_ step: String) {
+            let file = OpenFile.files.first { $0.url == url }
+            let shown = file.map { $0.file.content.testText.prefix(40).replacingOccurrences(of: "\n", with: "⏎") } ?? "-"
+            SessionStatus.log("teste: \(step): na tela «\(shown)», no disco «\(disk())», \(file?.file.content.status ?? "fechado"), cartão \(file.map { "\($0.card.frame)" } ?? "-"), teclado em \(window?.firstResponder.map { String(describing: type(of: $0)) } ?? "-"), sessões \(dots.flatMap(\.sessions).count)")
+        }
+        func key(_ text: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags = []) {
+            SessionStatus.log("teste: janela na frente \(window?.isKeyWindow == true)")
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                if let w = window, let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                            windowNumber: w.windowNumber, context: nil, characters: text,
+                                                            charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) { NSApp.postEvent(e, atStart: false) }
+            }
+        }
+        let content = { OpenFile.files.first { $0.url == url }?.file.content }
+        let steps: [(String, () -> Void)] = [
+            ("abriu", { self.showPreview(url) }),
+            ("editou", { content()?.testInsert("EDITADO ", at: 0) }),
+            ("mudou por fora", { try? ("FORA\n" + ((try? String(contentsOf: url, encoding: .utf8)) ?? "")).write(to: url, atomically: true, encoding: .utf8) }),
+            ("os dois ao mesmo tempo", {
+                content()?.testInsert("MEU ", at: 0)
+                try? ("OUTRO\n" + ((try? String(contentsOf: url, encoding: .utf8)) ?? "")).write(to: url, atomically: true, encoding: .utf8)
+            }),
+            ("⌘W com conflito não fecha", { self.closeSession(nil) }),
+            ("ficou com a do disco", { content()?.testBanner(keep: false) }),
+            // Teclas de verdade, pelo caminho do sistema: só valem com a janela na frente.
+            ("tecla x", { key("x", 7) }),
+            ("tecla ⌘Z", { key("z", 6, .command) }),
+            ("a sessão atual acabou com o teclado no arquivo", { if let s = self.currentSession { self.close(s) } }),
+            ("tecla y, depois da sessão", { key("y", 16) }),
+            ("tecla ⌘W", { key("w", 13, .command) }),
+        ]
+        for (i, step) in steps.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5 + Double(i) * 2) {
+                step.1()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { log(step.0) }
+            }
+        }
+    }
+
     @objc func closePreview(_ sender: Any?) {
+        if let canvas = workflow?.canvas, let file = canvas.focusedItem as? OpenFile { canvas.closeItem(file); return }
         guard let d = currentDot, d.previewURL != nil else { return }
+        guard preview.flush() else { NSSound.beep(); return }
         d.previewURL = nil
         layoutPanels(animated: true)
         preview.stop()
         if let t = currentSession?.terminal { window?.makeFirstResponder(t) }
+    }
+
+    /// O dot saiu: os arquivos dele também. Fica o que tem edição sem salvar e, se ainda há outro dot, o que está em foco
+    /// (a sessão acabou sozinha com a pessoa escrevendo nele).
+    private func closeFiles(of dot: Dot) {
+        for file in OpenFile.files where file.dot === dot && (dots.isEmpty || !file.card.focused) {
+            if let canvas = workflow?.canvas { canvas.closeItem(file) }
+            else if file.close() { CanvasItem.open.removeAll { $0 === file } }
+        }
+    }
+
+    /// De volta ao canvas, o arquivo aberto no painel de cada dot vira um cartão ao lado dele.
+    private func movePreviewsToCanvas() {
+        guard let canvas = workflow?.canvas, dots.contains(where: { $0.previewURL != nil }) else { return }
+        preview.stop()
+        for d in dots {
+            guard let url = d.previewURL else { continue }
+            d.previewURL = nil
+            canvas.openFile(url, near: d, focus: false)
+        }
+        layoutPanels(animated: false)
     }
 
     /// Mostra no painel o arquivo do dot atual. Devolve true se o painel abriu ou fechou.
@@ -1315,13 +1414,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         b.removeFromSuperview()
         brain = nil
         sessionBar.isHidden = isWorkflow
-        if let s = currentSession { window?.makeFirstResponder(s.terminal) }
+        focusCurrent()
         refresh()
     }
 
     func brainMention(_ url: URL) {
         exitBrain()
         guard let s = currentSession else { return }
+        workflow?.canvas.focusItem(nil)
+        workflow?.canvas.clearNothingFocused()
         s.terminal.send(txt: Mention.text(for: url, base: nil))
         window?.makeFirstResponder(s.terminal)
     }
@@ -1339,6 +1440,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         sessionBar.isHidden = true
         w.alphaValue = 0
         refresh()
+        movePreviewsToCanvas()
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.2
             w.animator().alphaValue = 1
@@ -1610,8 +1712,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     func saveForTermination() {
         guard !closing else { return }
+        FileContentView.flushAll()
         save()
         linksChanged()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { Self.confirmUnsavedFiles() }
+
+    /// Arquivos que não deu para salvar (mudaram no disco, sem permissão): pergunta antes de perder a edição.
+    static func confirmUnsavedFiles() -> Bool {
+        FileContentView.flushAll()
+        let files = FileContentView.unsaved.map(\.lastPathComponent).sorted()
+        guard !files.isEmpty else { return true }
+        let a = NSAlert()
+        a.messageText = files.count == 1 ? "\(files[0]) tem uma edição que não foi salva." : "\(files.count) arquivos têm edições que não foram salvas."
+        a.informativeText = (files.count == 1 ? "" : files.joined(separator: ", ") + ".\n\n") + "Volte ao arquivo para escolher qual versão fica."
+        a.addButton(withTitle: "Voltar ao Dot")
+        a.addButton(withTitle: "Encerrar sem salvar")
+        return a.runModal() == .alertSecondButtonReturn
     }
 
     func windowWillClose(_ notification: Notification) {

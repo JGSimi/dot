@@ -15,6 +15,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// Fechar a janela já perguntou; aqui, ⌘Q e a atualização.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        windows.isEmpty || MainWindowController.confirmUnsavedFiles() ? .terminateNow : .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         windows.forEach { $0.saveForTermination() }
     }

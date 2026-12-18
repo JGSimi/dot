@@ -130,6 +130,7 @@ final class WorkspaceNavigationTests: XCTestCase {
     func workflowTogglePin(_ dot: Dot) {}
     func workflowNewSession(in dot: Dot, tool: SessionTool) {}
     func workflowExpand(_ session: Session) {}
+    func workflowOpenFile(_ url: URL) {}
 }
 
 extension WorkspaceNavigationTests {

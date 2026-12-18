@@ -175,7 +175,7 @@ extension FileExplorerView: NSMenuDelegate {
         guard let node = clickedNode else { return }
         menu.addItem(ClosureMenuItem("Mencionar no \(tool.name)") { [weak self] in self?.mention(node) })
         if !node.isDirectory {
-            menu.addItem(ClosureMenuItem("Visualizar") { [weak self] in self?.onPreview?(node.url) })
+            menu.addItem(ClosureMenuItem("Abrir arquivo") { [weak self] in self?.onPreview?(node.url) })
             menu.addItem(ClosureMenuItem("Abrir no app padrão") { NSWorkspace.shared.open(node.url) })
         }
         menu.addItem(.separator())

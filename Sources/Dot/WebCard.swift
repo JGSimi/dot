@@ -1,17 +1,26 @@
 import AppKit
 import WebKit
 
-/// Página de localhost aberta no canvas. Fica viva enquanto o app roda (sair e voltar ao workflow mantém a página).
-final class WebPage {
-    static var open: [WebPage] = []
+/// O que fica no canvas além das sessões: página de localhost ou arquivo. Vivo enquanto o app roda (sair e voltar ao canvas mantém).
+class CanvasItem {
+    static var open: [CanvasItem] = []
     let url: URL
     var frame: NSRect
-    lazy var card = WebCard(page: self)
+    var card: CanvasCard { fatalError("cada tipo tem o seu cartão") }
     init(url: URL, frame: NSRect) { self.url = url; self.frame = frame }
+    /// Vai sair do canvas. `false`: ainda não dá, e o cartão mostra o motivo.
+    func close() -> Bool { true }
+}
+
+/// Página de localhost aberta no canvas.
+final class WebPage: CanvasItem {
+    static var pages: [WebPage] { open.compactMap { $0 as? WebPage } }
+    lazy var web = WebCard(page: self)
+    override var card: CanvasCard { web }
     var port: Int? { url.port }
 }
 
-/// Base dos cartões do canvas: sessão ou página.
+/// Base dos cartões do canvas: sessão, página ou arquivo.
 class CanvasCard: NSView {
     static let headerHeight: CGFloat = 36
     weak var canvas: WorkflowCanvas?
@@ -23,6 +32,8 @@ class CanvasCard: NSView {
     func scrollContent(_ event: NSEvent) -> Bool { false }
     /// Clique no cartão: põe em foco.
     func focusCard() {}
+    /// Página e arquivo: entra ou sai do foco, com o teclado.
+    func setFocused(_ f: Bool) { focused = f }
     /// O cartão mudou de lugar ou tamanho.
     func frameDidChange() {}
 }
@@ -80,7 +91,7 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
         addressLabel.textColor = Theme.textSecondary
         reloadButton.action = { [weak self] in self?.reload() }
         externalButton.action = { [weak self] in if let self { NSWorkspace.shared.open(self.web.url ?? self.page.url) } }
-        closeButton.action = { [weak self] in if let self { self.canvas?.closePage(self.page) } }
+        closeButton.action = { [weak self] in if let self { self.canvas?.closeItem(self.page) } }
         for v in [icon, titleLabel, addressLabel, reloadButton, externalButton, closeButton] as [NSView] { header.addSubview(v) }
 
         web.navigationDelegate = self
@@ -110,7 +121,7 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func focusCard() { canvas?.focusPage(self) }
+    override func focusCard() { canvas?.focusItem(page) }
     static let dataStore = WKWebsiteDataStore.default()
     override func frameDidChange() { page.frame = frame }
     override var canScroll: Bool { !isStopped }
@@ -121,7 +132,7 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
         return true
     }
 
-    func setFocused(_ f: Bool) {
+    override func setFocused(_ f: Bool) {
         focused = f
         shield.isHidden = f
         container.layer?.borderColor = f ? CanvasStyle.blue.cgColor : NSColor(white: 1, alpha: 0.08).cgColor

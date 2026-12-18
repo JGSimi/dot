@@ -1,33 +1,23 @@
 import AppKit
-import Quartz
-import UniformTypeIdentifiers
 
-/// Painel à direita da sessão com a pré-visualização do arquivo.
-/// Texto/código: visualização própria, monoespaçada. Outros formatos: Quick Look.
-/// Sem suporte: mensagem com "Abrir com…". Acompanha mudanças no arquivo (o claude editando).
+/// Painel à direita da sessão expandida com o arquivo aberto (`FileContentView`). No canvas, o arquivo é um cartão (`FileCard`).
 final class PreviewView: NSView {
     static let minWidth: CGFloat = 300
 
-    private(set) var url: URL?
+    var url: URL? { content.url }
     var onClose: (() -> Void)?
     var onResize: ((CGFloat) -> Void)?   // delta em pontos ao arrastar a borda
+    var onOpenFile: ((URL) -> Void)? { didSet { content.onOpenFile = onOpenFile } }
 
     private let divider = PreviewDivider()
     private let header = NSView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let pathLabel = NSTextField(labelWithString: "")
+    private let statusLabel = NSTextField(labelWithString: "")
+    private let sourceButton = HeaderButton(symbol: "chevron.left.forwardslash.chevron.right", label: "Alternar entre página e código")
     private let openWithButton = HeaderButton(symbol: "arrow.up.forward.app", label: "Abrir com…")
-    private let closeButton = HeaderButton(symbol: "xmark", label: "Fechar visualização")
-    private let body = NSView()
-
-    private let textScroll = NSTextView.scrollableTextView()
-    private var textView: NSTextView { textScroll.documentView as! NSTextView }
-    private lazy var ruler = LineNumberRuler(textView: textView, scrollView: textScroll)
-    private var quickLook: QLPreviewView?
-    private let unsupported = UnsupportedView()
-
-    private var watcher: DispatchSourceFileSystemObject?
-    private var baseDirectory: URL?
+    private let closeButton = HeaderButton(symbol: "xmark", label: "Fechar arquivo")
+    private let content = FileContentView()
 
     override var isFlipped: Bool { true }
 
@@ -42,47 +32,28 @@ final class PreviewView: NSView {
         pathLabel.font = NSFont.systemFont(ofSize: 11)
         pathLabel.textColor = Theme.textSecondary
         pathLabel.lineBreakMode = .byTruncatingHead
-        header.addSubview(nameLabel)
-        header.addSubview(pathLabel)
-        header.addSubview(openWithButton)
-        header.addSubview(closeButton)
-        openWithButton.action = { [weak self] in self?.showOpenWithMenu() }
+        statusLabel.font = NSFont.systemFont(ofSize: 11)
+        statusLabel.textColor = Theme.textSecondary
+        for v in [nameLabel, pathLabel, statusLabel, sourceButton, openWithButton, closeButton] as [NSView] { header.addSubview(v) }
+        sourceButton.action = { [weak self] in self?.content.toggleSource() }
+        openWithButton.action = { [weak self] in if let self { self.content.showOpenWithMenu(from: self.openWithButton) } }
         closeButton.action = { [weak self] in self?.onClose?() }
+        content.onEscape = { [weak self] in self?.onClose?() }
+        content.onChange = { [weak self] in self?.updateHeader() }
         addSubview(header)
-        addSubview(body)
-
-        textScroll.drawsBackground = false
-        textScroll.hasVerticalScroller = true
-        textScroll.autohidesScrollers = true
-        textScroll.scrollerStyle = .overlay
-        let tv = textView
-        tv.isEditable = false
-        tv.isSelectable = true
-        tv.drawsBackground = false
-        tv.textContainerInset = NSSize(width: 14, height: 10)
-        tv.font = Theme.font(size: 12)
-        tv.textColor = Theme.foreground
-        tv.isAutomaticLinkDetectionEnabled = false
-        // Código sem quebrar linha: rola de lado, com o número de cada linha à esquerda.
-        tv.textContainer?.widthTracksTextView = false
-        tv.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        tv.isHorizontallyResizable = true
-        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textScroll.hasHorizontalScroller = true
-        textScroll.contentView.postsBoundsChangedNotifications = true
-        textScroll.verticalRulerView = ruler
-        textScroll.hasVerticalRuler = true
-        textScroll.rulersVisible = true
-        body.addSubview(textScroll)
-
-        unsupported.onOpenWith = { [weak self] view in self?.showOpenWithMenu(from: view) }
-        body.addSubview(unsupported)
-
+        addSubview(content)
         divider.onDrag = { [weak self] dx in self?.onResize?(dx) }
         addSubview(divider)
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private func updateHeader() {
+        statusLabel.stringValue = content.status
+        statusLabel.toolTip = content.statusDetail
+        sourceButton.isHidden = !content.hasSource
+        needsLayout = true
+    }
 
     override func layout() {
         super.layout()
@@ -91,167 +62,26 @@ final class PreviewView: NSView {
         header.frame = NSRect(x: 0, y: 0, width: w, height: 48)
         closeButton.frame = NSRect(x: w - 12 - 28, y: 12, width: 28, height: 28)
         openWithButton.frame = NSRect(x: closeButton.frame.minX - 4 - 28, y: 12, width: 28, height: 28)
-        let textW = openWithButton.frame.minX - 16 - 8
+        sourceButton.frame = NSRect(x: openWithButton.frame.minX - 4 - 28, y: 12, width: 28, height: 28)
+        statusLabel.sizeToFit()
+        let right = sourceButton.isHidden ? openWithButton.frame.minX : sourceButton.frame.minX
+        statusLabel.frame.origin = NSPoint(x: right - 8 - statusLabel.frame.width, y: 26 - statusLabel.frame.height / 2)
+        let textW = max(0, statusLabel.frame.minX - 16 - 8)
         nameLabel.frame = NSRect(x: 16, y: 9, width: textW, height: 17)
         pathLabel.frame = NSRect(x: 16, y: 26, width: textW, height: 15)
-        body.frame = NSRect(x: 0, y: 48, width: w, height: bounds.height - 48)
-        for v in body.subviews { v.frame = body.bounds }
+        content.frame = NSRect(x: 0, y: 48, width: w, height: bounds.height - 48)
     }
-
-    /// Esc fecha a visualização quando o foco está nela.
-    override func cancelOperation(_ sender: Any?) { onClose?() }
-
-    // MARK: - Mostrar arquivo
 
     func show(_ url: URL, base: URL?) {
-        self.url = url
-        baseDirectory = base
         nameLabel.stringValue = url.lastPathComponent
-        var rel = url.deletingLastPathComponent().path
-        if let base, rel.hasPrefix(base.path) { rel = base.lastPathComponent + rel.dropFirst(base.path.count) }
-        pathLabel.stringValue = rel.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        pathLabel.stringValue = FileContentView.folderName(of: url, base: base)
         pathLabel.toolTip = url.path
-        load()
-        watch()
+        content.show(url)
     }
 
-    func stop() {
-        watcher?.cancel()
-        watcher = nil
-        quickLook?.close()
-        quickLook?.removeFromSuperview()
-        quickLook = nil
-        url = nil
-    }
-
-    private enum Kind { case text(String, truncated: Bool), quickLook, unsupported, missing }
-
-    private func classify(_ url: URL) -> Kind {
-        guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
-        let type = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: url.pathExtension)
-
-        // Mídia e documentos ricos: Quick Look faz melhor que texto.
-        if let t = type, Self.quickLookTypes.contains(where: { t.conforms(to: $0) }) || Self.quickLookIdentifiers.contains(where: { t.identifier.contains($0) }) {
-            return .quickLook
-        }
-        // Qualquer coisa que seja texto de verdade (inclusive sem extensão) vira texto.
-        if let text = Self.readText(url) { return text }
-        return .unsupported
-    }
-
-    private static let quickLookTypes: [UTType] = [
-        .image, .pdf, .audiovisualContent, .audio, .movie, .rtf, .rtfd, .html, .spreadsheet, .presentation,
-        .font, .threeDContent, .usdz, .epub, .webArchive,
-    ]
-    private static let quickLookIdentifiers = ["openxmlformats", "com.microsoft.", "com.apple.iwork", "com.apple.keynote",
-                                               "com.apple.pages", "com.apple.numbers", "org.oasis-open.opendocument"]
-
-    private static let textLimit = 2_000_000
-
-    private static func readText(_ url: URL) -> Kind? {
-        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? h.close() }
-        let data = (try? h.read(upToCount: textLimit + 1)) ?? Data()
-        if data.prefix(8192).contains(0) { return nil }   // NUL = binário
-        let truncated = data.count > textLimit
-        let slice = truncated ? data.prefix(textLimit) : data
-        guard let s = String(data: slice, encoding: .utf8) ?? String(data: slice, encoding: .isoLatin1) else { return nil }
-        return .text(s, truncated: truncated)
-    }
-
-    private func load() {
-        guard let url else { return }
-        let kind = classify(url)
-        textScroll.isHidden = true
-        unsupported.isHidden = true
-        quickLook?.isHidden = true
-
-        switch kind {
-        case .text(let s, let truncated):
-            textScroll.isHidden = false
-            let shown = truncated ? s + "\n\n[arquivo grande: mostrando só o começo]" : s
-            let attrs: [NSAttributedString.Key: Any] = [.font: Theme.font(size: 12), .foregroundColor: Theme.foreground]
-            let keepScroll = textScroll.contentView.bounds.origin
-            textView.textStorage?.setAttributedString(NSAttributedString(string: shown, attributes: attrs))
-            if let st = textView.textStorage { CodeColors.apply(to: st, ext: url.pathExtension) }
-            ruler.textChanged()
-            textScroll.contentView.scroll(to: keepScroll)
-        case .quickLook:
-            let ql = quickLook ?? {
-                let v = QLPreviewView(frame: body.bounds, style: .normal)!
-                v.shouldCloseWithWindow = false
-                v.autoresizingMask = [.width, .height]
-                body.addSubview(v)
-                quickLook = v
-                return v
-            }()
-            ql.isHidden = false
-            if (ql.previewItem as? NSURL) as URL? == url { ql.refreshPreviewItem() } else { ql.previewItem = url as NSURL }
-        case .unsupported:
-            unsupported.isHidden = false
-            unsupported.show(url, missing: false)
-        case .missing:
-            unsupported.isHidden = false
-            unsupported.show(url, missing: true)
-        }
-        needsLayout = true
-    }
-
-    /// Recarrega quando o arquivo muda. Editores e o claude costumam trocar o arquivo inteiro
-    /// (renomear por cima), então o vigia é refeito depois de cada evento.
-    private func watch() {
-        watcher?.cancel()
-        watcher = nil
-        guard let url else { return }
-        let fd = open(url.path, O_EVTONLY)
-        guard fd >= 0 else { return }
-        let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename], queue: .main)
-        src.setEventHandler { [weak self] in
-            guard let self else { return }
-            let replaced = !src.data.intersection([.delete, .rename]).isEmpty
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                guard self.url == url else { return }
-                self.load()
-                if replaced { self.watch() }
-            }
-        }
-        src.setCancelHandler { close(fd) }
-        src.resume()
-        watcher = src
-    }
-
-    // MARK: - Abrir com…
-
-    private func showOpenWithMenu(from view: NSView? = nil) {
-        guard let url else { return }
-        let menu = NSMenu()
-        let apps = NSWorkspace.shared.urlsForApplications(toOpen: url)
-        let defaultApp = NSWorkspace.shared.urlForApplication(toOpen: url)
-        for app in apps.prefix(15) {
-            var title = FileManager.default.displayName(atPath: app.path)
-            if app == defaultApp { title += " (padrão)" }
-            let item = ClosureMenuItem(title) {
-                NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
-            }
-            let icon = NSWorkspace.shared.icon(forFile: app.path)
-            icon.size = NSSize(width: 16, height: 16)
-            item.image = icon
-            menu.addItem(item)
-        }
-        if !apps.isEmpty { menu.addItem(.separator()) }
-        menu.addItem(ClosureMenuItem("Outro app…") {
-            let panel = NSOpenPanel()
-            panel.directoryURL = URL(fileURLWithPath: "/Applications")
-            panel.allowedContentTypes = [.application]
-            panel.prompt = "Abrir com este app"
-            if panel.runModal() == .OK, let app = panel.url {
-                NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
-            }
-        })
-        menu.addItem(ClosureMenuItem("Mostrar no Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) })
-        let anchor = view ?? openWithButton
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 4), in: anchor)
-    }
+    /// `false`: há edição que não deu para gravar; a faixa no arquivo pergunta o que fazer.
+    func flush() -> Bool { content.flush() }
+    func stop() { content.stop() }
 }
 
 // MARK: - Sem suporte

@@ -15,6 +15,8 @@ protocol WorkflowHost: AnyObject {
     func workflowTogglePin(_ session: Session)
     func workflowTogglePin(_ dot: Dot)
     func workflowNewSession(in dot: Dot, tool: SessionTool)
+    /// Abre outro arquivo a partir de um cartão (link no texto).
+    func workflowOpenFile(_ url: URL)
     /// Sai do canvas com a sessão ocupando a janela toda.
     func workflowExpand(_ session: Session)
 }
@@ -25,6 +27,11 @@ enum CanvasStyle {
     // Espaço para afastar o zoom sem encostar nas bordas superior e esquerda.
     static let layoutInset = grid * 200
     static let cardSize = NSSize(width: 816, height: 552)
+    /// Arquivo: a largura da coluna de leitura e a altura da janela, para abrir em tamanho real (do cartão de sessão para cima).
+    static func fileSize(viewport: NSSize) -> NSSize {
+        let height = ((viewport.height - 60 - 72) / grid).rounded(.down) * grid
+        return NSSize(width: cardSize.width, height: min(1008, max(cardSize.height, height)))
+    }
     /// Tamanho padrão até a 0.3.4: cartão salvo assim volta no tamanho novo, reorganizado.
     static let legacyCardSize = NSSize(width: 576, height: 384)
     static let cardRadius: CGFloat = 14
@@ -406,7 +413,7 @@ final class WorkflowView: NSView {
     /// Só "Organizar" pode mover os cartões que já têm posição, inclusive ao restaurar.
     func arrange(animated: Bool, onlyNew: Bool = false) {
         guard let host else { return }
-        let dots = host.dots, pages = WebPage.open.map(\.frame)
+        let dots = host.dots, pages = CanvasItem.open.map(\.frame)
         let targets = CanvasArrangement.frames(counts: dots.map { $0.sessions.count }, viewport: bounds.size, pages: pages)
         let existing = dots.flatMap(\.sessions).compactMap(\.canvasFrame)
         var occupied = onlyNew ? existing + pages : []
@@ -435,8 +442,9 @@ final class WorkflowView: NSView {
                 session.canvasFrame = target
             }
         }
-        if !onlyNew, let right = targets.flatMap({ $0 }).map(\.maxX).max() {
-            canvas.arrangePages(x: right + 6 * CanvasStyle.grid)
+        let all = targets.flatMap { $0 }
+        if !onlyNew, let right = all.map(\.maxX).max(), let bottom = all.map(\.maxY).max() {
+            canvas.arrangeItems(x: right + 6 * CanvasStyle.grid, bottom: bottom)
         }
         canvas.applyFrames(animated: animated && !onlyNew && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         if animated && !onlyNew { fitAll(animated: true) }
@@ -588,7 +596,7 @@ final class WorkflowView: NSView {
             let visibilityChanged = self.servers.isEmpty != found.isEmpty
             self.servers = found
             let ports = Set(found.map(\.port))
-            for p in WebPage.open { p.card.setServerRunning(p.port.map(ports.contains) ?? false) }
+            for p in WebPage.pages { p.web.setServerRunning(p.port.map(ports.contains) ?? false) }
             let title = found.count == 1 ? "Abrir localhost:\(found[0].port)" : "Abrir localhost"
             if self.localhostButton.title != title || visibilityChanged {
                 self.localhostButton.title = title
@@ -618,14 +626,13 @@ final class WorkflowView: NSView {
             if s.title != nil { title += "  ·  localhost:\(s.port)" }
             if let d { title += "  ·  \(d.name)" }
             let item = ClosureMenuItem(title) { [weak self] in self?.canvas.openPage(s.url, near: d) }
-            item.state = WebPage.open.contains { $0.port == s.port } ? .on : .off
+            item.state = WebPage.pages.contains { $0.port == s.port } ? .on : .off
             menu.addItem(item)
         }
         let anchor = localhostButton.isHidden ? more.frame : localhostButton.frame
         menu.popUp(positioning: nil, at: NSPoint(x: anchor.minX, y: anchor.minY - 4), in: actions)
     }
 
-    func pagesChanged() { updateTip() }
 }
 
 // MARK: - Canvas
@@ -676,7 +683,8 @@ final class WorkflowCanvas: NSView {
     private(set) weak var selectedCard: CanvasCard?
     private var hoverCard: SessionCard?
     private var hoverConnection: Int?
-    private(set) var focusedPage: WebCard?
+    /// Página ou arquivo em foco.
+    private(set) var focusedItem: CanvasItem?
     private var allCards: [CanvasCard] { subviews.compactMap { $0 as? CanvasCard } }
 
     // Ligação em andamento: arrastando um ponto azul, ou depois de clicar no botão de conectar.
@@ -780,72 +788,93 @@ final class WorkflowCanvas: NSView {
                 }()
                 card.adoptTerminal()
                 let linked = connections.filter { $0.involves(s) }.map { $0.other(s) }.map { "\($0.tool.name) · \($0.handle)" }
-                card.update(dot: dot, number: i + 1, focused: s === current && focusedPage == nil && !nothingFocused, linkedTo: linked)
+                card.update(dot: dot, number: i + 1, focused: s === current && focusedItem == nil && !nothingFocused, linkedTo: linked)
                 if let f = s.canvasFrame, card.frame != f { card.frame = f }
             }
         }
-        for page in WebPage.open where page.card.superview !== self {
-            page.card.canvas = self
-            page.card.frame = page.frame
-            addSubview(page.card, positioned: .below, relativeTo: portLayer)
-        }
+        for item in CanvasItem.open where item.card.superview !== self { adopt(item) }
         layoutGroups()
         refreshPorts()
         updateWires()
     }
 
-    // MARK: Páginas de localhost
+    // MARK: Páginas e arquivos
 
     func openPage(_ url: URL, near dot: Dot?) {
-        if let p = WebPage.open.first(where: { $0.url.port == url.port }) {
-            p.card.reload(); workflow?.focus(p.card); return
+        if let p = WebPage.pages.first(where: { $0.port == url.port }) {
+            p.web.reload(); workflow?.focus(p.card); return
         }
-        let g = CanvasStyle.grid
-        let size = NSSize(width: g * 32, height: g * 24)
-        var origin: NSPoint
-        if let dot, let r = groupRect(dot) {
-            origin = NSPoint(x: CanvasStyle.snap(r.maxX + g * 3), y: CanvasStyle.snap(r.minY + CanvasStyle.groupTop))
-        } else if let r = contentRect() {
-            origin = NSPoint(x: CanvasStyle.snap(r.maxX + g * 4), y: CanvasStyle.snap(r.minY))
-        } else {
-            let v = workflow?.scroll.contentView.bounds ?? bounds
-            origin = NSPoint(x: CanvasStyle.snap(v.midX - size.width / 2), y: CanvasStyle.snap(v.midY - size.height / 2))
+        let size = NSSize(width: CanvasStyle.grid * 32, height: CanvasStyle.grid * 24)
+        add(WebPage(url: url, frame: NSRect(origin: place(size, near: dot), size: size)), focus: true)
+    }
+
+    /// `focus: false`: só põe o cartão no lugar, sem mexer na vista nem no teclado.
+    func openFile(_ url: URL, near dot: Dot?, focus: Bool = true) {
+        if let f = OpenFile.files.first(where: { $0.url == url }) {
+            if focus { workflow?.focus(f.card) }
+            return
         }
-        var f = NSRect(origin: origin, size: size)
-        let taken = allCards.map(\.frame) + dots.compactMap(groupRect)
-        while taken.contains(where: { $0.insetBy(dx: -g, dy: -g).intersects(f) }) { f.origin.y = CanvasStyle.snap(f.maxY + g * 2) }
-        let page = WebPage(url: url, frame: f)
-        WebPage.open.append(page)
-        page.card.canvas = self
-        page.card.frame = f
-        addSubview(page.card, positioned: .below, relativeTo: portLayer)
-        page.card.alphaValue = 0
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.2; page.card.animator().alphaValue = 1 }
-        workflow?.focus(page.card)
+        let size = CanvasStyle.fileSize(viewport: workflow?.bounds.size ?? .zero)
+        add(OpenFile(url: url, frame: NSRect(origin: place(size, near: dot), size: size), dot: dot), focus: focus)
     }
 
-    func closePage(_ page: WebPage) {
-        WebPage.open.removeAll { $0 === page }
-        if focusedPage === page.card { focusedPage = nil }
-        page.card.removeFromSuperview()
-        workflow?.pagesChanged()
+    private func adopt(_ item: CanvasItem) {
+        item.card.canvas = self
+        item.card.frame = item.frame
+        addSubview(item.card, positioned: .below, relativeTo: portLayer)
     }
 
-    /// nil: nenhuma página em foco (a sessão atual volta a ficar em foco).
-    func focusPage(_ card: WebCard?) {
-        focusedPage = card
-        if card != nil { nothingFocused = false }
-        for p in WebPage.open { p.card.setFocused(p.card === card) }
-        if card != nil { workflow?.reload() }
+    private func add(_ item: CanvasItem, focus: Bool) {
+        CanvasItem.open.append(item)
+        adopt(item)
+        guard focus else { return }
+        item.card.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.2; item.card.animator().alphaValue = 1 }
+        workflow?.focus(item.card)
     }
 
-    /// Organizar: páginas numa coluna depois das sessões.
-    func arrangePages(x: CGFloat) {
-        let g = CanvasStyle.grid
-        var y = CanvasStyle.layoutInset
-        for p in WebPage.open {
-            p.frame = NSRect(origin: NSPoint(x: x, y: y), size: p.frame.size)
-            y = CanvasStyle.snap(p.frame.maxY + g * 4)
+    /// Ao lado da área do projeto, sem cobrir nada.
+    private func place(_ size: NSSize, near dot: Dot?) -> NSPoint {
+        let taken = CanvasItem.open.map(\.frame) + dots.compactMap(groupRect)
+        if let r = dot.flatMap(groupRect) ?? contentRect() { return CanvasArrangement.place(size, near: r, avoiding: taken) }
+        let v = workflow?.scroll.contentView.bounds ?? bounds
+        return NSPoint(x: CanvasStyle.snap(v.midX - size.width / 2), y: CanvasStyle.snap(v.midY - size.height / 2))
+    }
+
+    /// Fecha a página ou o arquivo. Se estava em foco, o teclado volta para a sessão atual.
+    @discardableResult
+    func closeItem(_ item: CanvasItem) -> Bool {
+        guard item.close() else { NSSound.beep(); workflow?.focus(item.card); return false }
+        let wasFocused = focusedItem === item
+        CanvasItem.open.removeAll { $0 === item }
+        if selectedCard === item.card { select(nil) }
+        if wasFocused { focusedItem = nil }
+        item.card.removeFromSuperview()
+        if wasFocused, let s = host?.currentSession {
+            host?.workflowFocus(s)
+            workflow?.reveal(s)
+        }
+        workflow?.updateTip()
+        return true
+    }
+
+    /// nil: nenhuma página nem arquivo em foco (a sessão atual volta a ficar em foco).
+    func focusItem(_ item: CanvasItem?) {
+        focusedItem = item
+        if item != nil { nothingFocused = false }
+        for i in CanvasItem.open where i.card.focused || i === item { i.card.setFocused(i === item) }
+        if item != nil { workflow?.reload() }
+    }
+
+    /// Organizar: páginas e arquivos em colunas depois das sessões, até a altura delas.
+    func arrangeItems(x: CGFloat, bottom: CGFloat) {
+        let gap = CanvasStyle.grid * 4, top = CanvasStyle.layoutInset
+        var x = x, y = top, width: CGFloat = 0
+        for item in CanvasItem.open {
+            if y > top, y + item.frame.height > bottom { x = CanvasStyle.snap(x + width + gap); y = top; width = 0 }
+            item.frame = NSRect(origin: NSPoint(x: x, y: y), size: item.frame.size)
+            y = CanvasStyle.snap(item.frame.maxY + gap)
+            width = max(width, item.frame.width)
         }
     }
 
@@ -890,7 +919,7 @@ final class WorkflowCanvas: NSView {
 
     /// ⌃⇥: solta a sessão em foco, deixando-a escolhida; sem foco, anda entre os cartões (⇧ volta). Segurando ⌃, dá para repetir ⇥.
     func releaseOrStep(back: Bool) {
-        if !nothingFocused || focusedPage != nil { unfocusAll(); return }
+        if !nothingFocused || focusedItem != nil { unfocusAll(); return }
         if window?.firstResponder !== self { window?.makeFirstResponder(self) }
         selectNext(back: back)
     }
@@ -919,12 +948,12 @@ final class WorkflowCanvas: NSView {
         if let (c, _) = best { select(c); workflow?.revealCard(c) } else { NSSound.beep() }
     }
     func unfocusAll() {
-        guard !nothingFocused || focusedPage != nil else { return }
+        guard !nothingFocused || focusedItem != nil else { return }
         // O cartão que estava em foco fica escolhido: as setas seguem dali.
-        let was = focusedPage ?? cards.values.first { $0.focused }
+        let was = focusedItem?.card ?? cards.values.first { $0.focused }
         nothingFocused = true
         select(was)
-        focusPage(nil)
+        focusItem(nil)
         window?.makeFirstResponder(self)
         workflow?.reload()
     }
@@ -946,7 +975,7 @@ final class WorkflowCanvas: NSView {
                 card.frame = f
             }
         }
-        for p in WebPage.open where p.card.frame != p.frame {
+        for p in CanvasItem.open where p.card.frame != p.frame {
             if animated {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.3
@@ -963,14 +992,14 @@ final class WorkflowCanvas: NSView {
         for c in cards.values { c.releaseTerminal(); c.removeFromSuperview() }
         groups.values.forEach { $0.removeFromSuperview() }
         groupBacks.values.forEach { $0.removeFromSuperview() }
-        WebPage.open.forEach { $0.card.removeFromSuperview() }
-        focusedPage = nil
-        WebPage.open.forEach { $0.card.setFocused(false) }
+        CanvasItem.open.forEach { $0.card.removeFromSuperview() }
+        focusedItem = nil
+        CanvasItem.open.forEach { $0.card.setFocused(false) }
         cards = [:]; groups = [:]; groupBacks = [:]
     }
 
     func contentRect() -> NSRect? {
-        let rects = dots.compactMap(groupRect) + WebPage.open.map(\.frame)
+        let rects = dots.compactMap(groupRect) + CanvasItem.open.map(\.frame)
         guard var r = rects.first else { return nil }
         for f in rects.dropFirst() { r = r.union(f) }
         return r
@@ -980,7 +1009,7 @@ final class WorkflowCanvas: NSView {
         subviews.reversed().compactMap { $0 as? SessionCard }.first { $0.frame.insetBy(dx: -margin, dy: -margin).contains(p) }
     }
 
-    /// Sessão ou página cobrindo este ponto.
+    /// Sessão, página ou arquivo cobrindo este ponto.
     func hasCard(at p: NSPoint) -> Bool { allCards.contains { $0.frame.contains(p) } }
 
     private func groupRect(_ dot: Dot) -> NSRect? {
@@ -1617,7 +1646,7 @@ final class SessionCard: CanvasCard {
     private var shownActivity: SessionActivity?
 
     override func focusCard() {
-        canvas?.focusPage(nil)
+        canvas?.focusItem(nil)
         canvas?.clearNothingFocused()
         canvas?.workflow?.host?.workflowFocus(session)
     }
