@@ -3,84 +3,138 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dot · terminal para o Claude Code</title>
-<meta name="description" content="Terminal nativo para macOS feito para trabalhar com o Claude Code. Grátis e de código aberto.">
+<title>Dot · terminal para Claude Code e Codex</title>
+<meta name="description" content="Terminal nativo para macOS feito para trabalhar com Claude Code e Codex. Grátis e de código aberto.">
 <link rel="icon" href="favicon.png">
+<script>document.documentElement.classList.add('js')</script>
 <style>
   :root {
-    --bg: #111215; --surface: #1a1b1f; --text: #ececee; --muted: #a3a4ab; --accent: #d97857;
-    --radius-panel: 24px; --radius-control: 14px; --radius-pill: 999px;
+    --bg: #111215; --text: #ececee; --muted: #a3a4ab; --key: #26272c; --accent: #d97857; --on-accent: #1a0f0a;
+    --radius-control: 14px; --radius-key: 6px; --margin: 32px;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
   @supports (corner-shape: squircle) { .squircle { corner-shape: squircle; } }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 16px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.65 var(--mono);
          -webkit-font-smoothing: antialiased; }
-  main { max-width: 760px; margin: 0 auto; padding: 96px 32px 64px; }
-  .hero { display: flex; flex-direction: column; align-items: flex-start; gap: 20px; }
-  .hero img { width: 96px; height: 96px; }
-  h1 { font-size: 44px; line-height: 1.1; margin: 0; letter-spacing: -0.02em; }
-  .lead { font-size: 20px; color: var(--muted); margin: 0; max-width: 560px; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 8px; }
-  .download { display: inline-flex; align-items: center; gap: 10px; background: var(--accent); color: #1a0f0a;
-              font-weight: 600; text-decoration: none; padding: 14px 22px; border-radius: var(--radius-control); }
+  a { color: var(--text); text-underline-offset: 3px; }
+  a:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+  canvas { display: block; }
+  p, .steps span { text-wrap: pretty; }
+  .wrap { width: 100%; max-width: 1104px; margin: 0 auto; padding: 0 var(--margin); }
+
+  .hero { position: relative; display: flex; align-items: center; min-height: min(100svh, 920px); overflow: hidden; }
+  .sky, .trail { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .hero .wrap { position: relative; }
+  .intro { display: flex; flex-direction: column; align-items: flex-start; gap: 28px; width: fit-content; max-width: 480px; }
+  h1 { margin: 0; font-size: 72px; line-height: 1; }
+  h1 canvas { display: none; }
+  .js h1 canvas { display: block; }
+  .js h1 span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lead { margin: 0; font-size: 18px; line-height: 1.6; }
+  .download { display: inline-flex; align-items: center; min-height: 52px; padding: 0 24px; background: var(--accent);
+              color: var(--on-accent); font-weight: 600; text-decoration: none; border-radius: var(--radius-control); }
   .download:hover { filter: brightness(1.08); }
-  .download:focus-visible, a:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
-  .fine { color: var(--muted); font-size: 14px; }
-  a { color: var(--text); }
-  section { margin-top: 72px; }
-  h2 { font-size: 22px; margin: 0 0 20px; }
-  .features { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-  .features li { background: var(--surface); padding: 18px 22px; border-radius: var(--radius-control); }
-  .features li:first-child { border-radius: var(--radius-panel) var(--radius-panel) var(--radius-control) var(--radius-control); }
-  .features li:last-child { border-radius: var(--radius-control) var(--radius-control) var(--radius-panel) var(--radius-panel); }
-  .features strong { display: block; margin-bottom: 2px; }
-  .features span { color: var(--muted); }
-  kbd { font: 13px ui-monospace, "SF Mono", Menlo, monospace; background: #26272c; padding: 2px 7px; border-radius: 6px; }
-  ol { margin: 0; padding-left: 22px; display: grid; gap: 10px; color: var(--muted); }
-  ol strong { color: var(--text); font-weight: 600; }
-  footer { margin-top: 72px; color: var(--muted); font-size: 14px; }
+  .fine { margin: -8px 0 0; color: var(--muted); font-size: 13px; }
+
+  section { padding-top: 96px; }
+  h2 { margin: 0 0 48px; font-size: 24px; line-height: 1.3; }
+  ul, ol { list-style: none; margin: 0; padding: 0; }
+  .features { display: grid; gap: 72px; }
+  .js .features li { display: grid; grid-template-columns: 324px minmax(0, 1fr); align-items: center; gap: 72px; }
+  html:not(.js) :is(.features, .steps) canvas { display: none; }
+  .features canvas { width: 100%; aspect-ratio: 27 / 13; }
+  h3 { margin: 0 0 8px; font-size: 18px; line-height: 1.4; }
+  .features p { margin: 0; max-width: 56ch; color: var(--muted); }
+  kbd { font: inherit; font-size: 13px; color: var(--text); background: var(--key); padding: 2px 7px; border-radius: var(--radius-key); }
+  .keys { white-space: nowrap; }
+  .steps { display: grid; gap: 32px; color: var(--muted); }
+  .steps li { display: flex; align-items: center; gap: 24px; }
+  .steps canvas { flex: none; color: var(--accent); }
+  .steps strong { color: var(--text); font-weight: 600; }
+  footer { padding: 96px 0 64px; color: var(--muted); font-size: 13px; }
+
+  @media (max-width: 899px) {
+    .hero { align-items: flex-start; min-height: 0; padding: 64px 0 340px; }
+    .intro { max-width: 520px; }
+  }
+  @media (max-width: 760px) {
+    .features { gap: 56px; }
+    .js .features li { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+    .features canvas { max-width: 324px; }
+  }
   @media (max-width: 600px) {
-    main { padding: 56px 16px 48px; }
-    h1 { font-size: 36px; }
-    .lead { font-size: 18px; }
+    :root { --margin: 16px; }
+    .intro { width: 100%; }
+    .lead { font-size: 17px; }
     .download { width: 100%; justify-content: center; }
+    section { padding-top: 64px; }
+    h2 { margin-bottom: 32px; }
+    .steps li { align-items: flex-start; gap: 16px; }
+    footer { padding: 64px 0 48px; }
   }
 </style>
 </head>
 <body>
-<main>
-  <div class="hero">
-    <img src="icon.png" alt="">
-    <h1>Dot</h1>
-    <p class="lead">Um terminal para Mac feito para trabalhar com o Claude Code: vários projetos, várias sessões e tudo organizado.</p>
-    <div class="actions">
+<header class="hero">
+  <canvas class="sky" aria-hidden="true"></canvas>
+  <canvas class="trail" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <div class="intro">
+      <h1><span>Dot</span><canvas data-word="Dot" data-pitch="13" aria-hidden="true"></canvas></h1>
+      <p class="lead">Um terminal para Mac feito para trabalhar com Claude Code e Codex: vários projetos, várias sessões e tudo organizado.</p>
       <a class="download squircle" href="https://github.com/JGSimi/dot/releases/latest/download/Dot.dmg">Baixar o Dot</a>
-      <span class="fine">Grátis · macOS 14 ou mais novo · Apple Silicon e Intel</span>
+      <p class="fine">Grátis · macOS 14 ou mais novo · Apple Silicon e Intel</p>
     </div>
   </div>
-
+</header>
+<main class="wrap">
   <section>
     <h2>O que ele faz</h2>
-    <ul class="features">
-      <li class="squircle"><strong>Dots e sessões</strong><span>Cada pasta de projeto vira um dot na lateral, com uma ou mais sessões do Claude Code. <kbd>⌘T</kbd> abre sessão, <kbd>⌘1</kbd>…<kbd>⌘9</kbd> troca.</span></li>
-      <li class="squircle"><strong>Arquivos à mão</strong><span>Explorador próprio, pré-visualização ao lado e arrastar arquivo para o terminal escreve a menção no prompt.</span></li>
-      <li class="squircle"><strong>Modo workflow</strong><span>Todas as sessões num canvas. Ligue duas com um arraste e elas passam a conversar entre si.</span></li>
-      <li class="squircle"><strong>Localhost</strong><span>Veja o projeto rodando ao lado do terminal. O Dot acha sozinho os servidores locais ativos.</span></li>
-      <li class="squircle"><strong>Brain</strong><span>Memória compartilhada por todas as sessões, em notas Markdown que você vê como uma teia e edita no próprio app.</span></li>
+    <ul class="features" role="list">
+      <li>
+        <canvas data-scene="sessions" aria-hidden="true"></canvas>
+        <div><h3>Dots e sessões</h3><p>Cada pasta de projeto vira um dot na lateral, com uma ou mais sessões. <kbd>⌘T</kbd> abre uma com Claude, <kbd>⇧⌘T</kbd> com Codex e <span class="keys"><kbd>⌘1</kbd>…<kbd>⌘9</kbd></span> troca.</p></div>
+      </li>
+      <li>
+        <canvas data-scene="pinned" aria-hidden="true"></canvas>
+        <div><h3>Projetos fixos</h3><p>Fixe um projeto e ele continua na lateral depois de fechado, com a conversa guardada para você retomar.</p></div>
+      </li>
+      <li>
+        <canvas data-scene="workflow" aria-hidden="true"></canvas>
+        <div><h3>Modo workflow</h3><p>Todas as sessões num canvas (<kbd>⌘E</kbd>), cada uma mostrando se está trabalhando, se terminou ou se precisa de você. Ligue duas com um arraste e elas passam a conversar entre si, até Claude com Codex.</p></div>
+      </li>
+      <li>
+        <canvas data-scene="search" aria-hidden="true"></canvas>
+        <div><h3>Busca</h3><p><kbd>⌘K</kbd> acha qualquer sessão pela tarefa, pelo projeto ou pelo estado. <kbd>⇧⌘K</kbd> leva à próxima que precisa de você.</p></div>
+      </li>
+      <li>
+        <canvas data-scene="files" aria-hidden="true"></canvas>
+        <div><h3>Arquivos à mão</h3><p>Explorador próprio (<kbd>⌘B</kbd>) com pré-visualização ao lado. Arraste um arquivo para o terminal e a menção aparece no prompt.</p></div>
+      </li>
+      <li>
+        <canvas data-scene="localhost" aria-hidden="true"></canvas>
+        <div><h3>Localhost</h3><p>Veja o projeto rodando ao lado do terminal (<kbd>⌘L</kbd>). O Dot acha sozinho os servidores locais ativos.</p></div>
+      </li>
+      <li>
+        <canvas data-scene="brain" aria-hidden="true"></canvas>
+        <div><h3>Brain</h3><p>Memória compartilhada por todas as sessões (<kbd>⌘J</kbd>), em notas Markdown que você vê como uma teia e edita no próprio app.</p></div>
+      </li>
     </ul>
   </section>
 
   <section>
     <h2>Para usar</h2>
-    <ol>
-      <li><strong>Instale o Claude Code</strong> seguindo o <a href="https://docs.claude.com/en/docs/claude-code/setup">guia oficial</a>.</li>
-      <li><strong>Abra o Dot</strong> depois de arrastá-lo para Aplicativos.</li>
-      <li><strong>Escolha a pasta do projeto</strong> e comece a conversar.</li>
+    <ol class="steps" role="list">
+      <li><canvas data-word="1" data-pitch="4" aria-hidden="true"></canvas><span><strong>Instale o <a href="https://docs.claude.com/en/docs/claude-code/setup">Claude Code</a></strong>, o <a href="https://developers.openai.com/codex/cli/">Codex</a> ou os dois.</span></li>
+      <li><canvas data-word="2" data-pitch="4" aria-hidden="true"></canvas><span><strong>Abra o Dot</strong> depois de arrastá-lo para Aplicativos.</span></li>
+      <li><canvas data-word="3" data-pitch="4" aria-hidden="true"></canvas><span><strong>Escolha a pasta do projeto</strong> e comece a conversar.</span></li>
     </ol>
   </section>
 
   <footer>Código aberto, licença MIT. <a href="https://github.com/JGSimi/dot">Ver o código no GitHub</a>.</footer>
 </main>
+<script src="sky.js"></script>
+<script src="site.js"></script>
 </body>
 </html>
