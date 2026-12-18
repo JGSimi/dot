@@ -354,14 +354,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                 DispatchQueue.main.asyncAfter(deadline: .now() + 24) {
                     // Return de verdade na sessão fechada: reabre, e a tecla não pode chegar ao terminal novo.
                     self.workflowFocus(self.dots[0].sessions[0])
+                    // Sem a janela na frente, o sistema não entrega a tecla e este passo não vale.
+                    SessionStatus.log("teste: Return com a janela na frente: \(self.window?.isKeyWindow == true), foco em \(self.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "-")")
                     for type in [NSEvent.EventType.keyDown, .keyUp] {
                         if let w = self.window, let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                                          windowNumber: w.windowNumber, context: nil, characters: "\r",
                                                                          charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) { NSApp.postEvent(e, atStart: false) }
                     }
                 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 28) {
+                    log("reabriu com Return")
+                    // Com o canvas sem foco (clique no fundo), reabrir tem de devolver o foco ao cartão.
+                    self.close(self.dots[0].sessions[0])
+                    self.workflow?.canvas.unfocusAll()
+                    SessionStatus.log("teste: canvas sem foco: \(self.workflow?.canvas.nothingFocused == true)")
+                    self.dots[0].sessions[0].requestWake(fresh: false)
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 34) {
                     log("reabriu a 1ª")
+                    SessionStatus.log("teste: canvas sem foco depois de reabrir: \(self.workflow?.canvas.nothingFocused == true)")
                     SessionStatus.log("teste: tela da 1ª:\n" + (self.dots[0].sessions[0].terminal.screenText(maxLines: 30) ?? ""))
                     self.close(self.dots[0].sessions[0])
                     NSApp.terminate(nil)
@@ -784,6 +795,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         dot.sessions.remove(at: i)
         let s = makeSession(in: dot, tool: location.tool, at: i, restoring: location)
         if dot.current === old { dot.current = s }
+        if focus {  // o clique no fundo ou numa página tinha tirado o foco das sessões
+            workflow?.canvas.focusPage(nil)
+            workflow?.canvas.clearNothingFocused()
+        }
         // O cartão dá o tamanho certo ao terminal antes de o processo nascer.
         if wasShown || focus { select(s, in: dot) } else { refresh() }
         workflow?.layoutSubtreeIfNeeded()
