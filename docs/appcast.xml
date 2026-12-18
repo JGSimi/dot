@@ -4,13 +4,13 @@
     <title>Dot</title>
     <link>https://jgsimi.github.io/dot/appcast.xml</link>
     <item>
-      <title>Dot 0.4.0</title>
-      <pubDate>Fri, 18 Dec 2026 12:04:28 +0000</pubDate>
-      <sparkle:version>36</sparkle:version>
-      <sparkle:shortVersionString>0.4.0</sparkle:shortVersionString>
+      <title>Dot 0.4.1</title>
+      <pubDate>Fri, 18 Dec 2026 12:25:04 +0000</pubDate>
+      <sparkle:version>38</sparkle:version>
+      <sparkle:shortVersionString>0.4.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[Projetos e sessões fixas: ao fechar, ficam guardados com nome, lugar e conversa. Sessão sem projeto (⌥⌘T) e criação de projeto pelo app (⇧⌘N). Céu de pontos na tela vazia e no canvas, e ícone novo.]]></description>
-      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.4.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="+O0vf12hVNvhgspAmUxxSi0rb2AD/5q4fGSIDNNWA7zaWr/AQacO3wVk/Fv9vId7/1o8gzX7wIWGam1dmqUsCg==" length="7491231" />
+      <description><![CDATA[Lateral em pontos, no mesmo visual do céu: ícones, projetos, sessões e uso do plano. Segurando ⌘, os números das sessões mostram qual precisa de você.]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.4.1/Dot.dmg" type="application/octet-stream" sparkle:edSignature="KDUBd9jRGGUGieEiPq24DT29/hxvsjTw+86uqMVei9nn8msgL+esnGNV+92XEFsUJ6h6O6O4S7GyUv6Hm1xFDg==" length="7509098" />
     </item>
   </channel>
 </rss>
