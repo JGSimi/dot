@@ -4,13 +4,13 @@
     <title>Dot</title>
     <link>https://jgsimi.github.io/dot/appcast.xml</link>
     <item>
-      <title>Dot 0.5.0</title>
-      <pubDate>Fri, 18 Dec 2026 13:16:53 +0000</pubDate>
-      <sparkle:version>42</sparkle:version>
-      <sparkle:shortVersionString>0.5.0</sparkle:shortVersionString>
+      <title>Dot 0.6.0</title>
+      <pubDate>Fri, 18 Dec 2026 15:08:19 +0000</pubDate>
+      <sparkle:version>45</sparkle:version>
+      <sparkle:shortVersionString>0.6.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<ul><li>Cada tela tem seu fundo de pontos: galáxia no brain, radar no localhost, dunas nos arquivos, salto no espaço na busca e lua na sessão guardada.</li><li>No canvas, ⌃⇥ tira a sessão do foco, para voltar a trocar com Tab.</li><li>Com uma sessão em foco, a rolagem fica nela quando o mouse está dentro e no canvas quando está fora.</li><li>Quando houver versão nova, um botão laranja aparece na lateral: clique para atualizar na hora.</li></ul>]]></description>
-      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.5.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="ab15GIkPco8v0bucd0QkDpJ/R9ukGVJNw1Vx6gn4Pxol9Xo8tKd4Gg9SmI5gTjdeMiITTM2rEeZt8XhScCupCg==" length="7569346" />
+      <description><![CDATA[<ul><li>O brain agora é uma galáxia em 3D, toda em pontos: cada pasta é uma estrela, cada nota um planeta em órbita e cada ligação uma rota entre eles.</li><li>Arraste para girar, use dois dedos para mover e a pinça para aproximar. Clique numa estrela ou num planeta para voar até lá.</li><li>Passe o mouse numa nota para acender as ligações dela e ver o resumo. Esc volta e 0 mostra tudo.</li><li>Arrastar agora gira a galáxia, então as notas não se fixam mais num lugar.</li></ul>]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.6.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="rOyCnLRFQ4yuEc6ATplwcOjWHEsqniZde9xEbNLyR+QgmRfT5C3KNk8asuuEx7ycvkf1kliGozutUCjJ4J3tCw==" length="7693943" />
     </item>
   </channel>
 </rss>
