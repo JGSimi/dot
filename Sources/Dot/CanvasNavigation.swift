@@ -105,4 +105,29 @@ enum CanvasArrangement {
             }
         }
     }
+
+    /// Lugar livre mais perto de `area` para um cartão novo, na grade: à direita dela se couber, senão embaixo ou adiante.
+    static func place(_ size: NSSize, near area: NSRect, avoiding taken: [NSRect]) -> NSPoint {
+        let grid = CanvasStyle.grid, gap = 3 * grid
+        let right = CanvasStyle.snap(area.maxX + gap), top = CanvasStyle.snap(area.minY + CanvasStyle.groupTop)
+        let left = CanvasStyle.snap(area.minX + CanvasStyle.groupPadding), below = CanvasStyle.snap(area.maxY + gap)
+        var spots: [NSPoint] = []
+        for row in 0..<12 {
+            for column in 0..<12 {
+                let dx = CGFloat(column) * CanvasStyle.snap(size.width + gap), dy = CGFloat(row) * CanvasStyle.snap(size.height + gap)
+                spots.append(NSPoint(x: right + dx, y: top + dy))
+                spots.append(NSPoint(x: left + dx, y: below + dy))
+            }
+        }
+        func free(_ p: NSPoint) -> Bool {
+            let r = NSRect(origin: p, size: size).insetBy(dx: -grid, dy: -grid)
+            return !taken.contains { $0.intersects(r) }
+        }
+        if free(spots[0]) { return spots[0] }
+        func distance(_ p: NSPoint) -> CGFloat {
+            hypot(max(0, p.x - area.maxX), max(0, p.y - area.maxY)) + hypot(p.x + size.width / 2 - area.midX, p.y + size.height / 2 - area.midY)
+        }
+        return spots.filter(free).min { distance($0) < distance($1) }
+            ?? NSPoint(x: left, y: CanvasStyle.snap((taken.map(\.maxY).max() ?? area.maxY) + gap))
+    }
 }

@@ -15,7 +15,7 @@ Terminal nativo de macOS para trabalhar com [Claude Code](https://claude.com/cla
   Use as setas e Return para abrir um resultado. Esc devolve o foco à vista anterior.
   `⇧⌘K` leva ao próximo pedido de atenção ou, se não houver nenhum, a uma sessão pronta.
 - **Arquivos à mão.** Explorador próprio (`⌘B`), arrastar arquivo para o terminal escreve `@caminho` no prompt,
-  clique duplo abre a pré-visualização ao lado.
+  clique duplo abre o arquivo num cartão do canvas, para ler e editar. Salva sozinho e avisa se uma sessão mudou o mesmo arquivo.
 - **Modo workflow** (`⌘E`). Canvas infinito com todas as sessões. Conecte duas sessões arrastando um ponto azul
   ou clicando no botão de corrente e depois no cartão de destino.
 - **Localhost** (`⌘L`). Lista os servidores rodando na máquina e mostra o projeto ao lado do terminal,

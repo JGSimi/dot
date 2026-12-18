@@ -367,6 +367,9 @@ final class BrainEditor: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     private var dirty = false
     private var saveWork: DispatchWorkItem?
     private var lastSaved = ""
+    private let undo = UndoManager()
+    /// Desfazer só da nota: o da janela guardaria passos de um texto que já saiu da tela.
+    func undoManager(for view: NSTextView) -> UndoManager? { undo }
 
     override var isFlipped: Bool { true }
 

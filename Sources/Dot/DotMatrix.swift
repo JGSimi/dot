@@ -119,6 +119,7 @@ extension DotPattern {
         "arrow.clockwise": .init(lines: ["..ooo.o", ".o...oo", "o...ooo", "o......", "o.....o", ".o...o.", "..ooo.."]),
         "chevron.left": .init(lines: ["...o", "..o.", ".o..", "o...", ".o..", "..o.", "...o"]),
         "chevron.right": .init(lines: ["o...", ".o..", "..o.", "...o", "..o.", ".o..", "o..."]),
+        "chevron.left.forwardslash.chevron.right": .init(lines: ["..o...o..", ".o.....o.", "o.......o", ".o.....o.", "..o...o.."]),
         "safari": openOutside,
         "arrow.up.forward.app": openOutside,
         "arrow.right.circle.fill": .init(lines: ["...o...", "....o..", ".....o.", "ooooooo", ".....o.", "....o..", "...o..."]),

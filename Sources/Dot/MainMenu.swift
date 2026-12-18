@@ -52,6 +52,11 @@ enum MainMenu {
         add(file, title: "Arquivo", to: main)
 
         let edit = NSMenu(title: "Editar")
+        // Sem nada para desfazer (o terminal em foco, por exemplo), o item fica apagado e a tecla segue para a sessão.
+        edit.addItem(withTitle: "Desfazer", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Refazer", action: Selector(("redo:")), keyEquivalent: "z").keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Recortar", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copiar", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Colar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Selecionar tudo", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
@@ -66,7 +71,7 @@ enum MainMenu {
         let haptics = view.addItem(withTitle: "Resposta tátil no canvas", action: #selector(MainWindowController.toggleCanvasHaptics(_:)), keyEquivalent: "")
         haptics.state = Settings.canvasHaptics ? .on : .off
         view.addItem(withTitle: "Mostrar ou ocultar arquivos", action: #selector(MainWindowController.toggleExplorer(_:)), keyEquivalent: "b")
-        view.addItem(withTitle: "Fechar visualização", action: #selector(MainWindowController.closePreview(_:)), keyEquivalent: "w")
+        view.addItem(withTitle: "Fechar arquivo", action: #selector(MainWindowController.closePreview(_:)), keyEquivalent: "w")
             .keyEquivalentModifierMask = [.command, .option]
         view.addItem(.separator())
         view.addItem(withTitle: "Aumentar fonte", action: #selector(MainWindowController.biggerFont(_:)), keyEquivalent: "+")

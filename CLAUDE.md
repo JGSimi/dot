@@ -113,16 +113,26 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - Explorador de arquivos próprio (`FileExplorerView` + `FileTree`): escondido por padrão, abre pelo botão de
   pasta ou `⌘B`, desliza entre a lateral e o terminal e mostra a pasta do dot atual. Atualiza sozinho via
   FSEvents quando arquivos mudam; ignora `.git`, `node_modules`, `.build` etc. Duplo clique abre o arquivo
-  na pré-visualização (ou abre/fecha a pasta); clique direito: "Mencionar no Claude" (manda `@caminho` ao
-  prompt), visualizar, abrir no app padrão, Finder, copiar caminho.
+  (ou abre/fecha a pasta); clique direito: "Mencionar no Claude" (manda `@caminho` ao
+  prompt), abrir arquivo, abrir no app padrão, Finder, copiar caminho.
 - `CLAUDE.md`, `CLAUDE.local.md` e a pasta `.claude` têm a faísca terracota; `AGENTS.md` tem ícone de agentes
   violeta (`FileIcons.swift`).
 - Arrastar arquivo (do explorador ou do Finder) para o terminal escreve a menção no prompt (`DotTerminalView`):
   `@caminho/relativo` dentro do dot, caminho completo fora dele.
-- Pré-visualização (`PreviewView`) à direita da sessão, uma por dot: texto/código em visualização própria
-  monoespaçada; imagem, PDF, vídeo, áudio, Office etc. pelo Quick Look; o resto mostra "Não dá para visualizar"
-  com "Abrir com…". Recarrega quando o arquivo muda. Borda esquerda arrastável (largura salva).
-  Fecha no `×`, com Esc ou `⌥⌘W`.
+- **Arquivos** (`FileContentView`, pedido do João em 18/12/2026): no canvas, cada arquivo aberto é um cartão (`FileCard`) ao
+  lado da área do projeto dele, na altura da janela; com a sessão expandida, abre no painel à direita (`PreviewView`, um por
+  dot, borda arrastável) e vira cartão ao voltar ao canvas. Os cartões vivem enquanto o app roda, como as páginas
+  (`CanvasItem.open`), e fecham com o dot. `⌘W` fecha o arquivo ou a página em foco, não a sessão; Esc solta o teclado
+  (no painel, fecha).
+  - Markdown aparece pronto no mesmo texto em que se edita (`MarkdownStyle`): `#`, `**`, crases e o endereço dos links somem
+    (glifo nulo no `NSLayoutManager`, o texto não muda) menos na linha do cursor; coluna de até 760 pt. Link abre o
+    site ou, se for caminho de arquivo, outro cartão. Código: monoespaçado, números de linha, rola de lado.
+  - HTML e SVG abrem prontos, com um botão para editar o código. Imagem, PDF e vídeo têm visualização própria: a do Quick Look sai do
+    lugar com o zoom do canvas. Documentos seguem no Quick Look; o resto mostra "Não dá para visualizar" com "Abrir com…".
+  - Salva sozinho 0,6 s depois da última tecla (`⌘S` salva já, `⌘Z` desfaz, `⌘F` busca). As sessões mexem nos mesmos arquivos, então
+    `TextFile` só grava se o disco ainda for o que foi lido; se mudou, foi apagado ou deu erro, nada é gravado e uma
+    faixa pergunta qual versão fica (`⌘W` não fecha e `⌘Q` avisa). Sem edição pendente, a mudança de fora aparece sozinha.
+    Só leitura: acima de 2 MB, fora de UTF-8 ou sem permissão. Atalho (symlink) grava no arquivo de verdade.
 - Interface limpa: nenhum texto fixo na lateral. O nome aparece numa etiqueta ao passar o mouse; segurando ⌘ ou ⌃
   aparecem as etiquetas de todos os dots com o atalho.
 - **Ícones em pontos** (`DotMatrix.swift`): a lateral fala a língua do céu. `DotPattern` é o desenho (`o` aceso, `.` vazio):
@@ -141,7 +151,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   entra com esmaecimento curto. Atalho para sessão/dot inexistente toca o som de erro.
 - Atalhos (modelo de abas do navegador / espaços do Arc): `⌘T` nova sessão, `⌘W` fecha a sessão,
   `⌘1…9` vai para a sessão, `⇧⌘[ / ⇧⌘]` sessão anterior/próxima; `⌥⌘T` sessão sem projeto (`⌥⇧⌘T` com Codex); `⌘N` (ou `⌘O`) abrir projeto, `⇧⌘N` criar projeto, `⌃1…9` vai para o
-  dot, `⇧⌘W` fecha o dot; `⌘B` arquivos, `⌘L` localhost, `⌥⌘W` fecha a visualização. Segurar `⌘` ou `⌃` mostra os nomes e
+  dot, `⇧⌘W` fecha o dot; `⌘B` arquivos, `⌘L` localhost, `⌥⌘W` fecha o arquivo. Segurar `⌘` ou `⌃` mostra os nomes e
   atalhos dos dots. ⌘1…9 e ⌃1…9 são tratados por código de tecla no monitor da janela.
 - **Modo workflow** (`WorkflowView.swift`), a vista padrão: o app abre no canvas. O botão de expandir no cabeçalho
   do cartão (ou `⌘E`) deixa a sessão na janela toda, com a barra de sessões; o botão do canto direito da barra
@@ -236,7 +246,8 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   conversa. O Claude só grava o histórico depois da primeira mensagem: sem ele (`ClaudeStatusLine.hasConversation`), a
   sessão abre nova, porque `--resume` daria erro e deixaria só o shell.
 - Depuração (argumentos de `open build/Dot.app --args …`): `--show-tags` liga as etiquetas como se ⌘
-  estivesse pressionado; `--preview <arquivo>` abre um arquivo na visualização; `--snapshot <png>` salva a
+  estivesse pressionado; `--preview <arquivo>` abre um arquivo (cartão, ou painel com `--expanded`); `--test-file <arquivo>` abre, edita, muda por fora,
+  gera conflito, digita com teclas de verdade (janela na frente), encerra a sessão atual e fecha com ⌘W, registrando tela e disco no `--status-log` (use uma cópia: ele muda o arquivo); `--snapshot <png>` salva a
   janela em PNG após 4 s (funciona mesmo fora de foco; Quick Look e o fundo do terminal não saem fiéis);
   `--hud` dispara o aviso de troca antes do snapshot;
   `--snapshot-delay <s>`; `--expanded` abre com a sessão expandida (sem canvas); `--usage-demo` mostra o uso do plano com números fixos, sem ler credenciais; `--localhost` abre o painel de localhost;
@@ -288,12 +299,14 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - `Sources/Dot/WorkflowView.swift`: canvas, cartões, conectores, ligações. O canvas não desenha na CPU: áreas,
   ligações e guias são camadas e a grade (`GridView`) fica atrás, no tamanho da janela; pinça e toque duplo usam o
   zoom nativo do `NSScrollView`.
-- `Sources/Dot/WebCard.swift`: base `CanvasCard` e o cartão de página. `LocalhostView.swift`: servidores e painel.
+- `Sources/Dot/WebCard.swift`: bases `CanvasCard` e `CanvasItem` (página ou arquivo no canvas) e o cartão de página. `LocalhostView.swift`: servidores e painel.
 - `Sources/Dot/Brain.swift`, `BrainView.swift`: pasta do brain e leitura das notas; tela, legenda, editor.
 - `Sources/Dot/BrainGalaxy.swift`, `BrainGraphView.swift`, `GalaxyBitmap.swift`: a galáxia (conta e quadro em pontos); câmera,
   nomes, mouse e teclado; pintura.
 - `Sources/Dot/SessionBarView.swift`: barra de sessões, pílulas e aviso de troca.
-- `Sources/Dot/PreviewView.swift`: pré-visualização. `DotTerminalView.swift`: terminal que aceita arquivos arrastados.
+- `Sources/Dot/FileContentView.swift`: o arquivo aberto (editor, visualizações, vigia do disco, conflito), usado por
+  `FileCard.swift` (cartão) e `PreviewView.swift` (painel). `TextFile.swift`: ler e gravar sem estragar; `MarkdownStyle.swift`.
+- `Sources/Dot/DotTerminalView.swift`: terminal que aceita arquivos arrastados.
 - `Sources/Dot/Dot.swift`: `Session` (terminal + processo) e `Dot` (pasta + sessões).
 - `Sources/Dot/DotScene.swift`: os fundos das outras telas.
 - `Sources/Dot/DotSky.swift`, `MeteorTrail.swift`, `DotSkyView.swift`: céu de pontos, meteoro do mouse, desenho. O primeiro só usa Foundation, porque o script do ícone o inclui.
