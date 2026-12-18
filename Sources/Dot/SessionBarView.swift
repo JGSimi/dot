@@ -238,9 +238,7 @@ final class SessionPill: HoverView {
 /// Aviso rápido no centro ao trocar de dot ou de sessão.
 final class SwitchHUD: NSView {
     private let blur = NSVisualEffectView()
-    private let badge = CALayer()
-    private let letter = NSTextField(labelWithString: "")
-    private let house = NSImageView.house(size: 15)
+    private let badge = DotMatrixLayer()
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
     private var hideWork: DispatchWorkItem?
@@ -257,12 +255,8 @@ final class SwitchHUD: NSView {
         blur.layer?.cornerCurve = .continuous
         blur.layer?.masksToBounds = true
         addSubview(blur)
-        badge.cornerRadius = Radius.tile
-        badge.cornerCurve = .continuous
+        badge.isGeometryFlipped = true  // a vista de vidro cresce para cima; o desenho, para baixo
         blur.layer?.addSublayer(badge)
-        letter.font = NSFont.systemFont(ofSize: 14, weight: .bold)
-        letter.textColor = NSColor(white: 0.08, alpha: 1)
-        letter.alignment = .center
         title.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         title.textColor = NSColor(white: 1, alpha: 0.95)
         title.alignment = .left
@@ -271,7 +265,7 @@ final class SwitchHUD: NSView {
         subtitle.textColor = Theme.textSecondary
         subtitle.alignment = .left
         subtitle.lineBreakMode = .byTruncatingTail
-        for v in [letter, house, title, subtitle] as [NSView] { blur.addSubview(v) }
+        for v in [title, subtitle] as [NSView] { blur.addSubview(v) }
         alphaValue = 0
         isHidden = true
     }
@@ -282,10 +276,8 @@ final class SwitchHUD: NSView {
 
     func flash(dot: Dot, session: Session) {
         let n = (dot.sessions.firstIndex { $0 === session } ?? 0) + 1
-        badge.backgroundColor = Theme.accent(for: dot.name).cgColor
-        letter.stringValue = String(dot.name.filter { $0.isLetter || $0.isNumber }.prefix(1)).uppercased()  // check-ui: ok (monograma de uma letra)
-        letter.isHidden = dot.isGlobal
-        house.isHidden = !dot.isGlobal
+        badge.color = Theme.accent(for: dot.name)
+        badge.show(dot.isGlobal ? .house : .letter(for: dot.name), panel: (7, 7))
         title.stringValue = dot.name
         // Sem repetir: o nome da tarefa só entra quando o claude já deu um.
         let position = dot.sessions.count > 1 ? "\(n) de \(dot.sessions.count) sessões" : ""
@@ -320,9 +312,6 @@ final class SwitchHUD: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         badge.frame = NSRect(x: 12, y: 12, width: 36, height: 36)
         CATransaction.commit()
-        letter.sizeToFit()
-        letter.frame = NSRect(x: 12, y: (h - letter.frame.height) / 2, width: 36, height: letter.frame.height)
-        house.frame = NSRect(x: 12, y: 12, width: 36, height: 36)
         title.frame = NSRect(x: 58, y: 31, width: w - 72, height: 20)
         subtitle.frame = NSRect(x: 58, y: 11, width: w - 72, height: 16)
     }

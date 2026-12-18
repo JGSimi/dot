@@ -1,24 +1,18 @@
 import AppKit
 
-/// Anel de uso de uma ferramenta na lateral: o arco é a janela mais perto do limite (5 h ou semana) e o número
+/// Anel de uso de uma ferramenta na lateral: os pontos acesos são a janela mais perto do limite (5 h ou semana) e o número
 /// no meio é o percentual. Passar o mouse diz qual janela é e quando renova; clicar abre os detalhes de todas.
 final class UsageTile: HoverView {
     private(set) var report: UsageReport?
     var onClick: ((UsageTile) -> Void)?
 
-    private let track = CAShapeLayer()
-    private let arc = CAShapeLayer()
+    private static let count = 20
+    private let ring = (0..<UsageTile.count).map { _ in CALayer() }
     private let number = CATextLayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        for l in [track, arc] {
-            l.fillColor = nil
-            l.lineWidth = 2.5
-            l.lineCap = .round
-            layer?.addSublayer(l)
-        }
-        track.strokeColor = NSColor(white: 1, alpha: 0.12).cgColor
+        ring.forEach { layer?.addSublayer($0) }
         number.alignmentMode = .center
         number.font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold)
         number.fontSize = 9
@@ -41,8 +35,13 @@ final class UsageTile: HoverView {
         report = r
         let p = r.peak?.percent ?? 0
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        arc.strokeColor = UsageColors.level(p, base: r.color).cgColor
-        arc.strokeEnd = r.peak == nil ? 0 : max(0.02, p / 100)
+        let lit = UsageBar.lit(percent: p, columns: Self.count), color = UsageColors.level(p, base: r.color)
+        for (i, dot) in ring.enumerated() {
+            let d: CGFloat = i < lit ? 2.8 : 1.2
+            dot.bounds.size = CGSize(width: d, height: d)
+            dot.cornerRadius = Radius.pill(d)
+            dot.backgroundColor = (i < lit ? color : NSColor(white: 1, alpha: 0.3)).cgColor
+        }
         number.string = r.peak == nil ? "–" : "\(Int(p.rounded()))"
         number.foregroundColor = (r.error != nil && r.peak == nil ? Theme.textSecondary : Theme.textPrimary).cgColor
         CATransaction.commit()
@@ -53,12 +52,11 @@ final class UsageTile: HoverView {
     override func layout() {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let d: CGFloat = 22
-        let r = NSRect(x: (bounds.width - d) / 2, y: (bounds.height - d) / 2, width: d, height: d)
         // Começa no topo e anda no sentido horário (a vista é virada: y cresce para baixo).
-        let path = CGMutablePath()
-        path.addArc(center: CGPoint(x: r.midX, y: r.midY), radius: d / 2, startAngle: -.pi / 2, endAngle: 1.5 * .pi, clockwise: false)
-        for l in [track, arc] { l.frame = bounds; l.path = path }
+        for (i, dot) in ring.enumerated() {
+            let a = 2 * CGFloat.pi * CGFloat(i) / CGFloat(Self.count) - .pi / 2
+            dot.position = CGPoint(x: bounds.midX + 12 * cos(a), y: bounds.midY + 12 * sin(a))
+        }
         number.contentsScale = window?.backingScaleFactor ?? 2
         number.frame = NSRect(x: 0, y: bounds.midY - 6, width: bounds.width, height: 12)
         CATransaction.commit()
