@@ -13,10 +13,10 @@ struct CanvasScrollGesture {
         return destination
     }
 
-    static func destination(modifiers: NSEvent.ModifierFlags, overFocusedBody: Bool) -> Destination {
+    static func destination(modifiers: NSEvent.ModifierFlags, overFocused: Bool) -> Destination {
         if !modifiers.isDisjoint(with: [.command, .control]) { return .zoom }
         if modifiers.contains(.option) { return .pan }
-        return overFocusedBody ? .content : .pan
+        return overFocused ? .content : .pan
     }
 
     /// Em escala logarítmica, dois movimentos opostos se anulam. Limita picos da roda acelerada.

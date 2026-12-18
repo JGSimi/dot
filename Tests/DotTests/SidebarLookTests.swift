@@ -14,9 +14,24 @@ final class SidebarLookTests: XCTestCase {
         XCTAssertEqual(DotPattern.letter(for: "Época"), DotPattern.letter(for: "e"))
         XCTAssertEqual(DotPattern.letter(for: ".dot"), DotPattern.letter(for: "d"))
         XCTAssertEqual(DotPattern.letter(for: "漢"), .planet)
-        for icon in [DotPattern.search, .plus, .globe, .brain, .folder] {
+        for icon in [DotPattern.search, .plus, .globe, .brain, .folder, .download] {
             XCTAssertEqual(icon.lines.map(\.count), Array(repeating: 9, count: 9))
         }
+    }
+
+    @MainActor func testUpdateButtonOnlyShowsWithNewVersion() {
+        _ = NSApplication.shared
+        let b = UpdateButton(frame: NSRect(x: 0, y: 0, width: 32, height: 32))
+        XCTAssertTrue(b.isHidden)
+        var clicks = 0
+        b.action = { clicks += 1 }
+        b.version = "1.2.3"
+        XCTAssertFalse(b.isHidden)
+        XCTAssertEqual(b.accessibilityLabel(), "Atualizar para o Dot 1.2.3")
+        XCTAssertTrue(b.accessibilityPerformPress())
+        XCTAssertEqual(clicks, 1)
+        b.version = nil
+        XCTAssertTrue(b.isHidden)
     }
 
     @MainActor private func dot(_ name: String, sessions n: Int) -> Dot {
@@ -58,6 +73,9 @@ final class SidebarLookTests: XCTestCase {
                                  windows: [UsageWindow(label: "Semana", percent: p, resetsAt: nil)], asOf: Date()))
             stage.addSubview(t)
         }
+        let update = UpdateButton(frame: NSRect(x: 200, y: 20, width: 32, height: 32))
+        update.version = "1.2.3"
+        stage.addSubview(update)
         stage.layoutSubtreeIfNeeded()
         try save(stage, "lateral", scale: 4)
         try save(stage, "lateral-2x", scale: 2)

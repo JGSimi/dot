@@ -3,6 +3,7 @@ import AppKit
 /// Por cima do terminal de uma sessão fechada e guardada: diz o que ela era e reabre.
 final class SleepView: NSView {
     private weak var session: Session?
+    private let sky = DotSkyView(style: .sleep)
     private let title = NSTextField(labelWithString: "Sessão fechada")
     private let task = NSTextField(labelWithString: "")
     private let resume = TextButton(symbol: nil, title: "Retomar conversa")
@@ -15,6 +16,7 @@ final class SleepView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = Theme.background.cgColor
+        addSubview(sky)
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         title.textColor = Theme.textPrimary
         task.font = .systemFont(ofSize: 13)
@@ -61,5 +63,7 @@ final class SleepView: NSView {
             b.frame.origin = NSPoint(x: x, y: y + 18)
             x += b.frame.width + 8
         }
+        sky.frame = bounds
+        sky.quiet = [title, task, resume, fresh].filter { !$0.isHidden }.reduce(NSRect.null) { $0.union($1.frame) }
     }
 }

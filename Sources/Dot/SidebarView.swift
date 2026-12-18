@@ -31,6 +31,8 @@ final class SidebarView: NSView {
     var localhostOn = false { didSet { localhostButton.isOn = localhostOn } }
     var explorerOpen = false { didSet { finderButton.isOn = explorerOpen } }
     private var hovered: NSView?
+    private let updateButton = UpdateButton()
+    private var updateObserver: NSObjectProtocol?
     private var usageTiles: [UsageTile] = []
     private let usagePopover = UsagePopover()
     private var usageObserver: Any?
@@ -72,6 +74,19 @@ final class SidebarView: NSView {
             self?.reloadUsage()
         }
         reloadUsage()
+        updateButton.action = { [weak self] in self?.controller?.installUpdate(nil) }
+        updateButton.onHover = { [weak self] view, inside in self?.setHovered(view, inside) }
+        addSubview(updateButton)
+        updateObserver = NotificationCenter.default.addObserver(forName: Updater.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadUpdate() }
+        }
+        reloadUpdate()
+    }
+
+    private func reloadUpdate() {
+        updateButton.version = Updater.shared.update?.version
+        needsLayout = true
+        publishTags()
     }
 
     private func showAddMenu() {
@@ -154,6 +169,7 @@ final class SidebarView: NSView {
             let (title, detail) = u.tagText
             return NameTag(anchor: anchor, title: title, shortcut: detail)
         }
+        if view === updateButton { return NameTag(anchor: anchor, title: updateButton.label, shortcut: nil) }
         if let b = view as? IconButton {
             return NameTag(anchor: anchor, title: b.label, shortcut: b.shortcut)
         }
@@ -164,7 +180,7 @@ final class SidebarView: NSView {
         var tags: [NameTag] = []
         if commandHeld {
             // Segurando ⌘ ou ⌃: o nome e o atalho de tudo na lateral, dots e botões.
-            let views: [NSView] = [searchButton] + items + [addButton] + usageTiles + [localhostButton, brainButton, finderButton]
+            let views: [NSView] = [searchButton] + items + [addButton] + usageTiles + [updateButton, localhostButton, brainButton, finderButton]
             tags = views.compactMap { tag(for: $0) }
         } else if let h = hovered, h.isDescendant(of: self), let t = tag(for: h) {
             tags = [t]
@@ -183,8 +199,10 @@ final class SidebarView: NSView {
         finderButton.frame = NSRect(x: x, y: bounds.height - side - 12, width: side, height: side)
         brainButton.frame = finderButton.frame.offsetBy(dx: 0, dy: finderButton.isHidden ? 0 : -step)
         localhostButton.frame = brainButton.frame.offsetBy(dx: 0, dy: -step)
+        updateButton.frame = localhostButton.frame.offsetBy(dx: 0, dy: -step)
+        let footer = updateButton.isHidden ? localhostButton.frame.minY : updateButton.frame.minY
         let top = searchButton.frame.maxY + 8
-        rail.frame = NSRect(x: 0, y: top, width: w, height: max(0, localhostButton.frame.minY - top - 8))
+        rail.frame = NSRect(x: 0, y: top, width: w, height: max(0, footer - top - 8))
         var y: CGFloat = 0
         for item in items {
             item.frame = NSRect(x: x, y: y, width: side, height: side)
@@ -587,6 +605,68 @@ final class IconButton: HoverView {
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
         icon.ripple()
+    }
+
+    override func accessibilityPerformPress() -> Bool { action?(); return true }
+
+    override func layout() {
+        super.layout()
+        icon.frame = bounds
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    }
+}
+
+/// Versão nova pronta: bloco cheio na cor do Dot, o único da lateral, com a seta de pontos descendo.
+final class UpdateButton: HoverView {
+    var action: (() -> Void)?
+    private let icon = DotMatrixLayer()
+    private(set) var label = ""
+    /// `nil` esconde o botão.
+    var version: String? {
+        didSet {
+            guard version != oldValue else { return }
+            label = version.map { "Atualizar para o Dot \($0)" } ?? ""
+            setAccessibilityLabel(label)
+            isHidden = version == nil
+            icon.flows = version != nil
+            if oldValue == nil, version != nil { arrive() }
+        }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isHidden = true
+        icon.pitch = 2.1
+        icon.color = NSColor(white: 0.08, alpha: 1)
+        icon.show(.download)
+        layer?.addSublayer(icon)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        refreshHighlight()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Cresce até o lugar, uma vez.
+    private func arrive() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        for part in [highlight, icon] {
+            let a = CASpringAnimation(keyPath: "transform.scale")
+            a.fromValue = 0.4
+            a.toValue = 1
+            a.damping = 11
+            a.stiffness = 180
+            a.duration = a.settlingDuration
+            part.add(a, forKey: "arrive")
+        }
+    }
+
+    override func refreshHighlight() {
+        let color = hovering ? Theme.caret.blended(withFraction: 0.18, of: .white) ?? Theme.caret : Theme.caret
+        highlight.backgroundColor = color.cgColor
     }
 
     override func accessibilityPerformPress() -> Bool { action?(); return true }

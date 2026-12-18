@@ -86,6 +86,7 @@ struct SearchResult {
 /// Busca local. O campo mantém o foco enquanto as setas movem a seleção.
 final class QuickSearch: NSView, NSTextFieldDelegate {
     var onFinish: ((SearchResult.Destination?) -> Void)?
+    private let sky = DotSkyView(style: .search)
     private let panel = FlippedView()
     private let search = NSTextField()
     private let magnifier = NSImageView()
@@ -107,7 +108,10 @@ final class QuickSearch: NSView, NSTextFieldDelegate {
         super.init(frame: frame)
         autoresizingMask = [.width, .height]
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.42).cgColor
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.62).cgColor
+        sky.autoresizingMask = [.width, .height]
+        sky.frame = bounds
+        addSubview(sky)
         panel.wantsLayer = true
         panel.layer?.backgroundColor = Theme.sidebar.cgColor
         panel.layer?.cornerRadius = Radius.hud
@@ -118,8 +122,7 @@ final class QuickSearch: NSView, NSTextFieldDelegate {
         panel.layer?.shadowOffset = CGSize(width: 0, height: -8)
         addSubview(panel)
 
-        magnifier.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
+        magnifier.image = .dots("magnifyingglass", side: 18)
         magnifier.contentTintColor = Theme.icon
         search.isBordered = false
         search.drawsBackground = false
@@ -277,8 +280,7 @@ private final class SearchRow: HoverView {
         title.stringValue = item.title
         detail.stringValue = item.detail
         detail.isHidden = item.detail.isEmpty
-        icon.image = NSImage(systemSymbolName: item.symbol ?? "terminal", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
+        icon.image = .dots(item.symbol ?? "terminal", side: 15)
         icon.contentTintColor = item.project.map(Theme.accent(for:)) ?? Theme.icon
         suffix.stringValue = item.activity == .idle ? item.shortcut : item.activity.label
         switch item.activity {

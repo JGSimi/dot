@@ -14,37 +14,6 @@ enum FileIcons {
         return nil
     }
 
-    /// Faísca de raios irregulares, desenhada à mão.
-    static let claudeSpark: NSImage = {
-        let size = NSSize(width: 16, height: 16)
-        let img = NSImage(size: size, flipped: false) { rect in
-            let c = NSPoint(x: rect.midX, y: rect.midY)
-            let rays = 10
-            let lengths: [CGFloat] = [7.2, 5.6, 6.8, 5.2, 7.0, 5.8, 6.6, 5.4, 7.2, 5.9]
-            let path = NSBezierPath()
-            path.lineWidth = 1.7
-            path.lineCapStyle = .round
-            for i in 0..<rays {
-                let a = CGFloat(i) / CGFloat(rays) * 2 * .pi + 0.18
-                let inner: CGFloat = 1.3
-                path.move(to: NSPoint(x: c.x + cos(a) * inner, y: c.y + sin(a) * inner))
-                path.line(to: NSPoint(x: c.x + cos(a) * lengths[i], y: c.y + sin(a) * lengths[i]))
-            }
-            claudeColor.setStroke()
-            path.stroke()
-            return true
-        }
-        img.isTemplate = false
-        return img
-    }()
-
-    static let agents: NSImage = {
-        let base = NSImage(systemSymbolName: "person.2.badge.gearshape.fill", accessibilityDescription: "AGENTS.md")
-            ?? NSImage(systemSymbolName: "person.2.fill", accessibilityDescription: "AGENTS.md")!
-        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
-            .applying(.init(paletteColors: [agentsColor]))
-        let img = base.withSymbolConfiguration(config) ?? base
-        img.isTemplate = false
-        return img
-    }()
+    static let claudeSpark = DotPattern.spark.image(side: 14, color: claudeColor, label: "Instruções do Claude")
+    static let agents = DotPattern.agents.image(side: 14, color: agentsColor, label: "AGENTS.md")
 }

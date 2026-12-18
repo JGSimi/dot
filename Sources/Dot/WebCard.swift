@@ -17,7 +17,10 @@ class CanvasCard: NSView {
     weak var canvas: WorkflowCanvas?
     var focused = false
     override var isFlipped: Bool { true }
-    var headerFrame: NSRect { NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: Self.headerHeight) }
+    /// Há o que rolar dentro do cartão.
+    var canScroll: Bool { true }
+    /// Rolagem com o mouse em qualquer ponto do cartão em foco. `false`: deixa o evento seguir.
+    func scrollContent(_ event: NSEvent) -> Bool { false }
     /// Clique no cartão: põe em foco.
     func focusCard() {}
     /// O cartão mudou de lugar ou tamanho.
@@ -32,9 +35,9 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
     private let icon = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let addressLabel = NSTextField(labelWithString: "")
-    private let reloadButton = HeaderButton(symbol: "arrow.clockwise", label: "Recarregar")
-    private let externalButton = HeaderButton(symbol: "safari", label: "Abrir no navegador padrão")
-    private let closeButton = HeaderButton(symbol: "xmark", label: "Fechar página")
+    private let reloadButton = HeaderButton(symbol: "arrow.clockwise", label: "Recarregar", dotted: false)
+    private let externalButton = HeaderButton(symbol: "safari", label: "Abrir no navegador padrão", dotted: false)
+    private let closeButton = HeaderButton(symbol: "xmark", label: "Fechar página", dotted: false)
     private let web: WKWebView
     private let stopped = FlippedView()
     private let stoppedText = NSTextField(wrappingLabelWithString: "")
@@ -110,6 +113,13 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
     override func focusCard() { canvas?.focusPage(self) }
     static let dataStore = WKWebsiteDataStore.default()
     override func frameDidChange() { page.frame = frame }
+    override var canScroll: Bool { !isStopped }
+    /// A página recebe o evento do jeito normal; no cabeçalho, repassado.
+    override func scrollContent(_ event: NSEvent) -> Bool {
+        guard !web.bounds.contains(web.convert(event.locationInWindow, from: nil)) else { return false }
+        web.scrollWheel(with: event)
+        return true
+    }
 
     func setFocused(_ f: Bool) {
         focused = f
