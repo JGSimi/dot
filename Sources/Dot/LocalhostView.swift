@@ -8,7 +8,15 @@ struct LocalServer: Equatable {
     let command: String
     let directory: URL?
     var title: String?
+    var started: Date?
     var url: URL { URL(string: "http://localhost:\(port)/")! }
+
+    /// "aberto há 9 dias", a partir de um dia: servidor esquecido. Antes disso não diz nada.
+    func age(now: Date = Date()) -> String? {
+        guard let started else { return nil }
+        let days = Int(now.timeIntervalSince(started) / 86_400)
+        return days < 1 ? nil : days == 1 ? "aberto há 1 dia" : "aberto há \(days) dias"
+    }
 }
 
 /// Acha servidores locais: `lsof` lista as portas TCP em escuta do usuário; cada uma recebe um GET rápido
@@ -16,8 +24,41 @@ struct LocalServer: Equatable {
 enum LocalServers {
     private static let ignored: Set<String> = ["ControlCe", "ControlCenter", "rapportd", "Dot", "sharingd", "identitys", "Spotify"]
     private static let queue = DispatchQueue(label: "dot.localhost", qos: .userInitiated)
-    /// Resultado do GET por (porta, processo): cada servidor recebe um pedido só, não um a cada varredura.
-    private static var probed: [String: (http: Bool, title: String?)] = [:]
+
+    /// O que o GET disse de uma porta. Quem abriu página não é perguntado de novo a cada varredura. Quem não abriu é
+    /// perguntado cada vez mais espaçado: o servidor pode responder 404 ou recusar enquanto a página ainda é montada.
+    struct Probe: Equatable {
+        var page: Bool
+        var title: String?
+        var next: Date
+        var wait: TimeInterval = 0
+
+        static let longest: TimeInterval = 60
+
+        static func page(_ title: String?) -> Probe { Probe(page: true, title: title, next: .distantFuture) }
+        /// `http: false` = nem fala HTTP (banco de dados): vai direto para o intervalo maior.
+        static func none(after last: Probe?, http: Bool, now: Date) -> Probe {
+            let before = last.map { $0.page ? 0 : $0.wait } ?? 0
+            let wait = http ? min(longest, max(2, before * 2)) : longest
+            return Probe(page: false, title: nil, next: now.addingTimeInterval(wait), wait: wait)
+        }
+    }
+
+    /// Por (porta, processo). Só a `queue` mexe.
+    private static var probed: [String: Probe] = [:]
+    /// Sem cache, e com fim: uma resposta que nunca termina não segura a lista inteira.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 1.2
+        c.timeoutIntervalForResource = 3
+        c.urlCache = nil
+        return URLSession(configuration: c)
+    }()
+
+    /// Próxima varredura pergunta de novo a todas as portas (painel aberto agora ou botão de atualizar).
+    static func recheck() {
+        queue.async { for k in probed.keys { probed[k]?.next = .distantPast } }
+    }
 
     static func scan(completion: @escaping ([LocalServer]) -> Void) {
         queue.async {
@@ -38,64 +79,118 @@ enum LocalServers {
             }
             // Pasta de cada processo (diz de qual projeto é).
             var dirs: [Int32: URL] = [:]
-            let pids = Set(found.values.map(\.pid)).map(String.init).joined(separator: ",")
+            let pids = Set(found.values.map(\.pid))
             if !pids.isEmpty {
+                let cwd = run("/usr/sbin/lsof", ["-a", "-d", "cwd", "-p", pids.map(String.init).joined(separator: ","), "-Fpn"])
                 var cur: Int32 = 0
-                for line in run("/usr/sbin/lsof", ["-a", "-d", "cwd", "-p", pids, "-Fpn"]).split(separator: "\n") {
+                for line in cwd.split(separator: "\n") {
                     if line.hasPrefix("p") { cur = Int32(line.dropFirst()) ?? 0 }
                     if line.hasPrefix("n") { dirs[cur] = URL(fileURLWithPath: String(line.dropFirst()), isDirectory: true) }
                 }
             }
-            // Só fica quem responde HTTP.
-            let group = DispatchGroup()
-            let lock = NSLock()
-            var servers: [LocalServer] = []
+            func key(_ port: Int, _ pid: Int32) -> String { "\(port):\(pid)" }
+            let alive = Set(found.map { key($0.key, $0.value.pid) })
+            probed = probed.filter { alive.contains($0.key) }
+            // Só fica quem abre uma página.
+            let group = DispatchGroup(), lock = NSLock(), now = Date(), known = probed
+            var answers: [String: Probe] = [:]
             for (port, p) in found {
-                if let known = probed["\(port):\(p.pid)"] {
-                    if known.http { servers.append(LocalServer(port: port, pid: p.pid, command: p.cmd, directory: dirs[p.pid], title: known.title)) }
-                    continue
-                }
+                let k = key(port, p.pid), last = known[k]
+                if let last, last.next > now { continue }
                 group.enter()
-                var req = URLRequest(url: URL(string: "http://localhost:\(port)/")!, timeoutInterval: 1.2)
-                req.setValue("text/html", forHTTPHeaderField: "Accept")
-                URLSession.shared.dataTask(with: req) { data, response, error in
-                    defer { group.leave() }
-                    let key = "\(port):\(p.pid)"
-                    // Só entra o que abre uma página: resposta HTML sem erro (redirecionamento já foi seguido).
-                    // Fica de fora porta interna de ferramenta (API em JSON, canal de log, porta auxiliar com 401).
-                    guard let http = response as? HTTPURLResponse else {
-                        // Sem resposta por tempo esgotado pode ser servidor subindo: tenta de novo na próxima.
-                        if (error as NSError?)?.code != NSURLErrorTimedOut { lock.lock(); probed[key] = (false, nil); lock.unlock() }
-                        return
-                    }
-                    let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-                    guard http.statusCode < 400, type.contains("html") else {
-                        // Erro 5xx pode ser o servidor compilando: pergunta de novo depois.
-                        if http.statusCode < 500 { lock.lock(); probed[key] = (false, nil); lock.unlock() }
-                        return
-                    }
-                    let html = data.map { String(decoding: $0.prefix(65_536), as: UTF8.self) } ?? ""
-                    let s = LocalServer(port: port, pid: p.pid, command: p.cmd, directory: dirs[p.pid], title: title(in: html))
-                    lock.lock(); servers.append(s); probed[key] = (true, s.title); lock.unlock()
-                }.resume()
+                ask(port, last: last) { answer in
+                    lock.lock(); answers[k] = answer; lock.unlock()
+                    group.leave()
+                }
             }
             group.wait()
-            // Um processo com várias portas de página aparece uma vez só, na menor porta.
-            servers.sort { $0.port < $1.port }
-            var seenPids = Set<Int32>()
-            servers = servers.filter { seenPids.insert($0.pid).inserted }
-            // Porta alta aleatória (49152 ou mais) de um projeto que já tem uma porta normal é interna:
-            // é o servidor para onde a ferramenta repassa (vercel dev, netlify dev etc.), mesmo com outro título.
-            let normalDirs = Set(servers.filter { $0.port < 49152 }.compactMap { $0.directory?.path })
-            servers = servers.filter { $0.port < 49152 || !($0.directory.map { normalDirs.contains($0.path) } ?? false) }
-            // Mesma página em duas portas (o `vercel dev` repassa para um servidor numa porta alta): fica a menor.
-            var seenPages = Set<String>()
-            servers = servers.filter { s in
-                guard let t = s.title, let d = s.directory?.path else { return true }
-                return seenPages.insert(d + "|" + t).inserted
+            probed.merge(answers) { $1 }
+            let servers = found.compactMap { port, p -> LocalServer? in
+                guard let probe = probed[key(port, p.pid)], probe.page else { return nil }
+                return LocalServer(port: port, pid: p.pid, command: p.cmd, directory: dirs[p.pid], title: probe.title, started: started(p.pid))
             }
-            DispatchQueue.main.async { completion(servers) }
+            let shown = distinct(servers)
+            DispatchQueue.main.async { completion(shown) }
         }
+    }
+
+    /// Só vale o que abre uma página: resposta HTML sem erro (redirecionamento já foi seguido).
+    /// Fica de fora porta interna de ferramenta (API em JSON, canal de log, porta auxiliar com 401).
+    /// `nil` = não deu para saber (demorou, ou erro 5xx de quem está compilando): pergunta na próxima varredura.
+    static func ask(_ port: Int, last: Probe?, completion: @escaping (Probe?) -> Void) {
+        var req = URLRequest(url: URL(string: "http://localhost:\(port)/")!)
+        req.setValue("text/html", forHTTPHeaderField: "Accept")
+        session.dataTask(with: req) { data, response, error in
+            guard let http = response as? HTTPURLResponse, error == nil || data != nil else {
+                let code = (error as NSError?)?.code
+                // Quem já abriu página e agora demora continua na lista.
+                if code == NSURLErrorTimedOut { return completion(last?.page == true ? .page(last?.title) : nil) }
+                return completion(.none(after: last, http: code == NSURLErrorCannotConnectToHost, now: Date()))
+            }
+            if http.statusCode >= 500 { return completion(last?.page == true ? .page(last?.title) : nil) }
+            let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+            guard http.statusCode < 400, type.contains("html") else { return completion(.none(after: last, http: true, now: Date())) }
+            completion(.page(title(in: data.map { String(decoding: $0.prefix(65_536), as: UTF8.self) } ?? "")))
+        }.resume()
+    }
+
+    /// Tira as portas internas, que repetem a página de outra.
+    static func distinct(_ all: [LocalServer]) -> [LocalServer] {
+        // Um processo com várias portas de página aparece uma vez só, na menor porta.
+        var seenPids = Set<Int32>()
+        var servers = all.sorted { $0.port < $1.port }.filter { seenPids.insert($0.pid).inserted }
+        // Porta alta aleatória (49152 ou mais) de um projeto que já tem uma porta normal é interna:
+        // é o servidor para onde a ferramenta repassa (vercel dev, netlify dev etc.), mesmo com outro título.
+        let normalDirs = Set(servers.filter { $0.port < 49152 }.compactMap { $0.directory?.path })
+        servers = servers.filter { $0.port < 49152 || !($0.directory.map { normalDirs.contains($0.path) } ?? false) }
+        // Mesma página em duas portas altas: fica a menor. Em portas normais são dois servidores de verdade, e os dois aparecem.
+        var seenPages = Set<String>()
+        return servers.filter { s in
+            guard s.port >= 49152, let t = s.title, let d = s.directory?.path else { return true }
+            return seenPages.insert(d + "|" + t).inserted
+        }
+    }
+
+    private static func started(_ pid: Int32) -> Date? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(info.pbi_start_tvsec))
+    }
+
+    // MARK: Encerrar
+
+    /// Encerra o servidor e o que ele abriu (o `vercel dev` deixa outro servidor numa porta alta). Confere antes que o
+    /// processo ainda é o dono da porta: o número pode ter passado para outro. `false` = continua rodando.
+    static func stop(_ s: LocalServer, completion: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            func listening() -> Bool {
+                run("/usr/sbin/lsof", ["-nP", "-a", "-p", "\(s.pid)", "-iTCP:\(s.port)", "-sTCP:LISTEN", "-t"]).contains("\(s.pid)")
+            }
+            var running = listening()
+            if running {
+                let table = run("/bin/ps", ["-axo", "pid=,ppid="]).split(separator: "\n").compactMap { line -> (Int32, Int32)? in
+                    let n = line.split(separator: " ").compactMap { Int32($0) }
+                    return n.count == 2 ? (n[0], n[1]) : nil
+                }
+                for pid in [s.pid] + descendants(of: s.pid, in: table) { kill(pid, SIGTERM) }
+                for _ in 0..<20 where running {
+                    usleep(250_000)
+                    running = listening()
+                }
+            }
+            DispatchQueue.main.async { completion(!running) }
+        }
+    }
+
+    static func descendants(of pid: Int32, in table: [(pid: Int32, parent: Int32)]) -> [Int32] {
+        let children = Dictionary(grouping: table, by: \.parent)
+        var all: [Int32] = [], next = [pid]
+        while let p = next.popLast() {
+            let c = (children[p] ?? []).map(\.pid).filter { $0 != pid && !all.contains($0) }
+            all += c; next += c
+        }
+        return all
     }
 
     private static func title(in html: String) -> String? {
@@ -255,6 +350,7 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
 
     /// Painel visível: procura servidores agora e a cada 2,5 s enquanto a lista estiver na tela.
     func start() {
+        LocalServers.recheck()
         refresh()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
@@ -311,9 +407,10 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
                 // Título repetido no mesmo projeto não ajuda a escolher: aí o endereço vira o nome.
                 let unique = srv.title.map { t in titles.filter { $0 == t }.count == 1 } ?? false
                 let title = unique ? srv.title! : address
-                let detail = (unique ? [address, srv.command] : [srv.title, srv.command].compactMap { $0 }).joined(separator: " · ")
+                let detail = [unique ? address : srv.title, srv.command, srv.age()].compactMap { $0 }.joined(separator: " · ")
                 let row = ServerRow(title: title, detail: detail, port: srv.port)
                 row.action = { [weak self] in self?.open(srv.url) }
+                row.onStop = { [weak self] in self?.confirmStop(srv, project: g.name) }
                 row.frame = NSRect(x: 8, y: y, width: w - 16, height: 52)
                 row.autoresizingMask = [.width]
                 list.addSubview(row)
@@ -380,7 +477,30 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
             failure.isHidden = true
             if w.url == nil, let c = current { w.load(URLRequest(url: c)) } else { w.reload() }
         } else {
+            LocalServers.recheck()
             refresh()
+        }
+    }
+
+    /// Pergunta antes: pode haver trabalho em memória (emulador, banco de teste).
+    private func confirmStop(_ s: LocalServer, project: String) {
+        guard let window, window.attachedSheet == nil else { return }
+        let a = NSAlert()
+        a.messageText = "Encerrar o servidor localhost:\(s.port)?"
+        a.informativeText = [s.title.map { "“\($0)”" }, "projeto \(project)", s.age()].compactMap { $0 }.joined(separator: ", ")
+            + ".\n\nA página sai do ar até alguém iniciar o servidor de novo."
+        a.addButton(withTitle: "Encerrar servidor")
+        a.addButton(withTitle: "Cancelar")
+        a.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .alertFirstButtonReturn else { return }
+            LocalServers.stop(s) { stopped in
+                self?.refresh()
+                guard !stopped, let window = self?.window, window.attachedSheet == nil else { return }
+                let a = NSAlert()
+                a.messageText = "localhost:\(s.port) continua rodando"
+                a.informativeText = "O servidor não aceitou encerrar. Feche pelo terminal em que ele foi iniciado."
+                a.beginSheetModal(for: window)
+            }
         }
     }
 
@@ -504,6 +624,7 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
 /// Linha de servidor: nome da página (ou endereço), endereço e projeto.
 final class ServerRow: HoverView {
     var action: (() -> Void)?
+    var onStop: (() -> Void)?
 
     init(title t: String, detail d: String, port: Int) {
         super.init(frame: .zero)
@@ -520,33 +641,34 @@ final class ServerRow: HoverView {
         detail.lineBreakMode = .byTruncatingTail
         detail.frame = NSRect(x: 12, y: 28, width: 10, height: 16)
         addSubview(detail)
-        let chevron = NSImageView(image: .dots("chevron.right", side: 10)!)
-        chevron.contentTintColor = Theme.iconMuted
-        chevron.autoresizingMask = [.minXMargin]
-        addSubview(chevron)
+        let stop = HeaderButton(symbol: "xmark", label: "Encerrar o servidor localhost:\(port)")
+        stop.action = { [weak self] in self?.onStop?() }
+        addSubview(stop)
         toolTip = "Abrir localhost:\(port)"
         setAccessibilityLabel("Abrir \(t)")
         setAccessibilityRole(.button)
-        self.chevron = chevron
+        self.stop = stop
         self.labels = [title, detail]
         refreshHighlight()
     }
 
-    private var chevron: NSImageView?
+    private var stop: HeaderButton?
     private var labels: [NSTextField] = []
 
     required init?(coder: NSCoder) { fatalError() }
 
     override func layout() {
         super.layout()
-        chevron?.frame = NSRect(x: bounds.width - 26, y: (bounds.height - 14) / 2, width: 14, height: 14)
-        for l in labels { l.frame.size.width = bounds.width - 12 - 34 }
+        stop?.frame = NSRect(x: bounds.width - 38, y: (bounds.height - 26) / 2, width: 26, height: 26)
+        for l in labels { l.frame.size.width = bounds.width - 12 - 46 }
     }
 
     override func refreshHighlight() {
         super.refreshHighlight()
         highlight.backgroundColor = NSColor(white: 1, alpha: hovering ? 0.08 : 0.04).cgColor
     }
+
+    override func accessibilityPerformPress() -> Bool { action?(); return true }
 
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
