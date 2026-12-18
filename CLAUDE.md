@@ -27,6 +27,9 @@ Terminal nativo de macOS feito só para usar o Claude Code, pensado para trabalh
   secundário `Theme.textSecondary`, ícones `Theme.icon`/`Theme.iconMuted`. Botão é verbo + objeto.
 - Site de download: `docs/index.html` (GitHub Pages, branch `main`, pasta `/docs`); o botão aponta para
   `releases/latest/download/Dot.dmg`, então todo release precisa ter o asset com esse nome.
+  O visual é o do app: `docs/sky.js` é o céu de `DotSky.swift` e o meteoro de `MeteorTrail.swift` portados, e
+  `docs/site.js` desenha o topo, o nome e as cenas dos recursos em pontos. Mudou o céu no app, mude no site:
+  `scripts/check-sky.sh` falha se os dois divergirem.
 
 ## Lançar uma versão
 
