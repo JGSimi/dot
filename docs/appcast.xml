@@ -4,13 +4,13 @@
     <title>Dot</title>
     <link>https://jgsimi.github.io/dot/appcast.xml</link>
     <item>
-      <title>Dot 0.3.6</title>
-      <pubDate>Thu, 17 Dec 2026 17:13:11 +0000</pubDate>
-      <sparkle:version>32</sparkle:version>
-      <sparkle:shortVersionString>0.3.6</sparkle:shortVersionString>
+      <title>Dot 0.4.0</title>
+      <pubDate>Fri, 18 Dec 2026 12:04:28 +0000</pubDate>
+      <sparkle:version>36</sparkle:version>
+      <sparkle:shortVersionString>0.4.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[Terminais nítidos ao afastar o zoom do canvas: o texto é desenhado no tamanho em que aparece, e o canvas fica mais leve.]]></description>
-      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.3.6/Dot.dmg" type="application/octet-stream" sparkle:edSignature="vyvXAlhMWpVOm9z+rvAqZmdyZlR2s8vMLv6evXPzHVntSu11NtOVOl2NIY/X2YKwEfPljRlQIkNEbM761odLDw==" length="7180851" />
+      <description><![CDATA[Projetos e sessões fixas: ao fechar, ficam guardados com nome, lugar e conversa. Sessão sem projeto (⌥⌘T) e criação de projeto pelo app (⇧⌘N). Céu de pontos na tela vazia e no canvas, e ícone novo.]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.4.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="+O0vf12hVNvhgspAmUxxSi0rb2AD/5q4fGSIDNNWA7zaWr/AQacO3wVk/Fv9vId7/1o8gzX7wIWGam1dmqUsCg==" length="7491231" />
     </item>
   </channel>
 </rss>
