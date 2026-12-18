@@ -9,7 +9,10 @@
       <sparkle:version>49</sparkle:version>
       <sparkle:shortVersionString>0.7.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<ul><li>Os arquivos agora abrem num cartão do canvas, ao lado do projeto, e dá para editar ali mesmo. Com a sessão expandida, continuam no painel ao lado.</li><li>Markdown aparece formatado e sem cortar as linhas. Imagem, PDF, vídeo, HTML e código também abrem no cartão.</li><li>Salva sozinho. Se uma sessão mudar o mesmo arquivo enquanto você edita, o Dot pergunta qual versão fica.</li><li>⌘W fecha o arquivo ou a página em foco; sem nenhum em foco, fecha a sessão. ⌘Z desfaz.</li></ul>]]></description>
+      <description sparkle:format="plain-text"><![CDATA[- Os arquivos agora abrem num cartão do canvas, ao lado do projeto, e dá para editar ali mesmo. Com a sessão expandida, continuam no painel ao lado.
+- Markdown aparece formatado e sem cortar as linhas. Imagem, PDF, vídeo, HTML e código também abrem no cartão.
+- Salva sozinho. Se uma sessão mudar o mesmo arquivo enquanto você edita, o Dot pergunta qual versão fica.
+- ⌘W fecha o arquivo ou a página em foco; sem nenhum em foco, fecha a sessão. ⌘Z desfaz.]]></description>
       <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.7.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="W0aSgPpBfpIpQSjvQ9LYez2XhZBbZsGEaCAHoKV/PRf/lDAv80i+9Hg8Exh708NixxXy4Z06t2iTon68Rjt2Dg==" length="7834688" />
     </item>
   </channel>

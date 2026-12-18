@@ -12,7 +12,7 @@
 # O appcast só chega aos usuários com o push de docs/, depois do gh release create.
 # Variáveis: DOT_SIGN_ID (identidade; padrão: o primeiro "Developer ID Application" do Keychain),
 #            DOT_NOTARY_PROFILE (padrão: dot-notary), DOT_SKIP_NOTARIZE=1 (só assina, sem appcast),
-#            DOT_NOTES (o que mudou; vai no aviso de atualização).
+#            DOT_NOTES (o que mudou; vai no aviso de atualização, que mostra texto simples: sem HTML).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -117,7 +117,7 @@ cat > docs/appcast.xml <<APPCAST
       <sparkle:version>$BUILD</sparkle:version>
       <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[${DOT_NOTES:-Dot $VERSION}]]></description>
+      <description sparkle:format="plain-text"><![CDATA[${DOT_NOTES:-Dot $VERSION}]]></description>
       <enclosure url="https://github.com/JGSimi/dot/releases/download/v$VERSION/Dot.dmg" type="application/octet-stream" $SIG />
     </item>
   </channel>

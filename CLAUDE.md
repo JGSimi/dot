@@ -18,7 +18,7 @@ Terminal nativo de macOS para usar o Claude Code e o Codex, pensado para trabalh
   e selo do app (zip), depois `dist/Dot.dmg` assinado, notarizado e selado, e `docs/appcast.xml` (atualização
   automática). Falha se a Apple recusar ou se a chave EdDSA do Keychain não for o par de `SUPublicEDKey`.
   `DOT_SKIP_NOTARIZE=1` só assina, sem appcast (para testar o build com runtime reforçado sem esperar a Apple).
-  `DOT_NOTES="..."` vira o texto da versão no appcast.
+  `DOT_NOTES="..."` vira o texto da versão no appcast, em texto simples: o aviso do app mostraria as tags de HTML.
 - `cat Sources/Dot/DotSky.swift scripts/make-icon.swift | swift -`: gera `Resources/AppIcon.icns`, `docs/icon.png` e
   `docs/favicon.png`. O ícone é o Saturno de pontos do fundo do app, em laranja; até 64 px, a silhueta cheia.
 - `scripts/check-ui.sh`: regras fixas de interface (raio fora de `Radius`, texto com contraste abaixo de 4,5:1,
