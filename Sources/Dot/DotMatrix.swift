@@ -40,6 +40,16 @@ struct DotPattern: Equatable {
     static let house = DotPattern(lines: ["...o...", "..ooo..", ".ooooo.", "ooooooo", ".ooooo.", ".oo.oo.", ".oo.oo."])
 
     // Botões da lateral, 9 × 9.
+    static let download = DotPattern(lines: [
+        "...ooo...",
+        "...ooo...",
+        "...ooo...",
+        "...ooo...",
+        "ooooooooo",
+        ".ooooooo.",
+        "..ooooo..",
+        "...ooo...",
+        "....o...."])
     static let search = DotPattern(lines: [
         "..ooo....",
         ".o...o...",
@@ -93,6 +103,71 @@ struct DotPattern: Equatable {
         "........."])
 }
 
+extension DotPattern {
+    /// Os ícones das outras telas, pelo nome do SF Symbol que eles substituem. 7 × 7: lidos a 12 pontos.
+    static let symbols: [String: DotPattern] = [
+        "xmark": .init(lines: ["o.....o", ".o...o.", "..o.o..", "...o...", "..o.o..", ".o...o.", "o.....o"]),
+        "plus": .init(lines: ["...o...", "...o...", "...o...", "ooooooo", "...o...", "...o...", "...o..."]),
+        "minus": .init(lines: ["ooooooo"]),
+        "ellipsis": .init(lines: ["o..o..o"]),
+        "pin": .init(lines: ["..ooo..", "..o.o..", "..o.o..", ".ooooo.", "...o...", "...o...", "...o..."]),
+        "pin.fill": .init(lines: ["..ooo..", "..ooo..", "..ooo..", "ooooooo", "...o...", "...o...", "...o..."]),
+        "link": .init(lines: [".....oo", ".....oo", "....o..", "...o...", "..o....", "oo.....", "oo....."]),
+        "arrow.up.left.and.arrow.down.right": .init(lines: ["ooo....", "oo.....", "o.o....", "...o...", "....o.o", ".....oo", "....ooo"]),
+        "arrow.down.right.and.arrow.up.left": cards,
+        "rectangle.3.group": cards,
+        "arrow.clockwise": .init(lines: ["..ooo.o", ".o...oo", "o...ooo", "o......", "o.....o", ".o...o.", "..ooo.."]),
+        "chevron.left": .init(lines: ["...o", "..o.", ".o..", "o...", ".o..", "..o.", "...o"]),
+        "chevron.right": .init(lines: ["o...", ".o..", "..o.", "...o", "..o.", ".o..", "o..."]),
+        "safari": openOutside,
+        "arrow.up.forward.app": openOutside,
+        "arrow.right.circle.fill": .init(lines: ["...o...", "....o..", ".....o.", "ooooooo", ".....o.", "....o..", "...o..."]),
+        "viewfinder": .init(lines: ["oo...oo", "o.....o", ".......", "...o...", ".......", "o.....o", "oo...oo"]),
+        "play.fill": .init(lines: ["oo.....", "oooo...", "oooooo.", "ooooooo", "oooooo.", "oooo...", "oo....."]),
+        "folder": .init(lines: ["ooo....", "o..oooo", "o.....o", "o.....o", "o.....o", "ooooooo"]),
+        "folder.badge.plus": .init(lines: ["ooo....", "o..oooo", "o..o..o", "o.ooo.o", "o..o..o", "ooooooo"]),
+        "plus.rectangle.on.folder": .init(lines: ["ooooooo", "o.....o", "o..o..o", "o.ooo.o", "o..o..o", "o.....o", "ooooooo"]),
+        "doc": .init(lines: ["oooo.", "o..oo", "o...o", "o...o", "o...o", "o...o", "ooooo"]),
+        "house": house,
+        "clock.arrow.circlepath": .init(lines: ["..ooo..", ".o.o.o.", "o..o..o", "o..oo.o", "o.....o", ".o...o.", "..ooo.."]),
+        "at": .init(lines: [".ooooo.", "o.....o", "o.ooo.o", "o.o.o.o", "o.oooo.", "o......", ".oooo.."]),
+        "terminal": .init(lines: ["o......", ".o.....", "..o....", ".o.....", "o......", "...oooo"]),
+        "magnifyingglass": search, "globe": globe, "brain": brain,
+    ]
+    /// O canvas: cartões lado a lado.
+    private static let cards = DotPattern(lines: ["ooo.ooo", "ooo.ooo", "ooo.ooo", ".......", "ooo.ooo", "ooo.ooo", "ooo.ooo"])
+    private static let openOutside = DotPattern(lines: ["..ooooo", ".....oo", "....o.o", "...o..o", "..o...o", ".o.....", "o......"])
+    static let spark = DotPattern(lines: ["o..o..o", ".o.o.o.", "..ooo..", "ooooooo", "..ooo..", ".o.o.o.", "o..o..o"])
+    static let agents = DotPattern(lines: [".oo..oo.", ".oo..oo.", "........", "oooooooo", "oooooooo", "oo.oo.oo"])
+
+    /// Imagem de `side` pontos de lado, desenhada em qualquer escala. Sem cor, quem usa tinge.
+    func image(side: CGFloat, color: NSColor? = nil, label: String? = nil) -> NSImage {
+        let pitch = side / CGFloat(max(columns, rows)), d = pitch * 0.9
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { _ in
+            let left = (side - CGFloat(columns) * pitch) / 2, top = (side - CGFloat(rows) * pitch) / 2
+            (color ?? .black).setFill()
+            for (r, line) in lines.enumerated() {
+                for (c, mark) in line.enumerated() where mark == "o" {
+                    NSBezierPath(ovalIn: NSRect(x: left + (CGFloat(c) + 0.5) * pitch - d / 2, y: top + (CGFloat(r) + 0.5) * pitch - d / 2, width: d, height: d)).fill()
+                }
+            }
+            return true
+        }
+        image.isTemplate = color == nil
+        image.accessibilityDescription = label
+        return image
+    }
+}
+
+extension NSImage {
+    /// Ícone em pontos; sem desenho para o nome, o SF Symbol.
+    static func dots(_ symbol: String, side: CGFloat, label: String? = nil) -> NSImage? {
+        DotPattern.symbols[symbol]?.image(side: side, label: label)
+            ?? NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+                .withSymbolConfiguration(.init(pointSize: side, weight: .medium))
+    }
+}
+
 /// Um `DotPattern` em camadas, centrado no quadro. Com `panel`, os pontos apagados aparecem miúdos em volta.
 final class DotMatrixLayer: CALayer {
     private var pattern = DotPattern(lines: [])
@@ -101,6 +176,8 @@ final class DotMatrixLayer: CALayer {
     var color = NSColor.white { didSet { if color != oldValue { paint() } } }
     /// Distância entre pontos; `nil` ocupa o quadro todo.
     var pitch: CGFloat?
+    /// Uma onda desce pelos pontos a cada 2 s, sem parar: chama para o botão de atualizar.
+    var flows = false { didSet { if flows != oldValue { setNeedsLayout() } } }
 
     override init() { super.init() }
     override init(layer: Any) { super.init(layer: layer) }
@@ -145,6 +222,22 @@ final class DotMatrixLayer: CALayer {
                 if on { lit.append(dot) }
                 addSublayer(dot)
             }
+        }
+        if flows { flow() }
+    }
+
+    private func flow() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let now = convertTime(CACurrentMediaTime(), from: nil)
+        for dot in lit {
+            let a = CAKeyframeAnimation(keyPath: "transform.scale")
+            a.values = [1, 0.35, 1, 1]
+            a.keyTimes = [0, 0.14, 0.3, 1]
+            a.duration = 2
+            a.repeatCount = .infinity
+            a.isRemovedOnCompletion = false
+            a.beginTime = now + 0.6 * Double(dot.position.y / max(1, bounds.height))
+            dot.add(a, forKey: "flow")
         }
     }
 

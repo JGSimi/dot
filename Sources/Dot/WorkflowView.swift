@@ -59,6 +59,8 @@ final class WorkflowView: NSView {
     private var didInitialFit = false
     private var pendingFit: DispatchWorkItem?
     private var gesture = CanvasScrollGesture()
+    /// Cartão em foco que está recebendo a rolagem.
+    private weak var scrolledCard: CanvasCard?
     private var feedback = CanvasFeedback()
     private var pinching = false
     private var panButton: Int?
@@ -212,10 +214,10 @@ final class WorkflowView: NSView {
         }
     }
 
-    private func isOverCanvas(_ event: NSEvent) -> Bool {
+    private func isOverCanvas(_ point: NSPoint) -> Bool {
         // O Brain e os controles flutuantes podem cobrir o canvas na mesma janela.
         guard let root = window?.contentView,
-              let hit = root.hitTest(event.locationInWindow) else { return false }
+              let hit = root.hitTest(point) else { return false }
         return hit === scroll || hit.isDescendant(of: scroll)
     }
 
@@ -225,7 +227,7 @@ final class WorkflowView: NSView {
         case .keyDown:
             if e.keyCode == 53, canvas.isLinking, !(window?.firstResponder is NSTextView) { canvas.cancelLink(); return nil }
         case .leftMouseDown, .otherMouseDown:
-            guard isOverCanvas(e) else { return e }
+            guard isOverCanvas(e.locationInWindow) else { return e }
             interruptNavigation()
             // ⌥ e o botão do meio permitem arrastar por cima do terminal sem perder o foco.
             guard e.buttonNumber == 2 || (e.buttonNumber == 0 && e.modifierFlags.contains(.option)) else { return e }
@@ -242,7 +244,7 @@ final class WorkflowView: NSView {
             canvas.endPan()
             return nil
         case .magnify:
-            if e.phase.contains(.began) || e.phase.isEmpty { pinching = isOverCanvas(e) }
+            if e.phase.contains(.began) || e.phase.isEmpty { pinching = isOverCanvas(e.locationInWindow) }
             guard pinching else { return e }
             interruptNavigation()
             let before = scroll.magnification
@@ -251,7 +253,7 @@ final class WorkflowView: NSView {
             if !e.phase.isDisjoint(with: [.ended, .cancelled]) { pinching = false }
             return nil
         case .smartMagnify:
-            guard isOverCanvas(e) else { return e }
+            guard isOverCanvas(e.locationInWindow) else { return e }
             let p = canvas.convert(e.locationInWindow, from: nil)
             if let card = canvas.anyCard(at: p) {
                 let target = fitted(card.frame.insetBy(dx: -36, dy: -36))
@@ -263,38 +265,50 @@ final class WorkflowView: NSView {
             } else { fitAll(animated: true) }
             return nil
         case .scrollWheel:
-            let destination = gesture.route(phase: e.phase, momentum: e.momentumPhase) {
-                guard self.isOverCanvas(e) else { return .content }
-                let p = self.canvas.convert(e.locationInWindow, from: nil)
-                let body = self.canvas.anyCard(at: p).map { $0.focused && !$0.headerFrame.contains(p) } ?? false
-                return CanvasScrollGesture.destination(modifiers: e.modifierFlags, overFocusedBody: body)
-            }
-            switch destination {
-            case .content: return e
-            case .zoom:
-                // Soltar ⌘ durante a inércia não deve deslocar o canvas nem continuar ampliando.
-                guard e.momentumPhase.isEmpty, e.scrollingDeltaY != 0 else { return nil }
-                let factor = CanvasScrollGesture.zoomFactor(delta: e.scrollingDeltaY, precise: e.hasPreciseScrollingDeltas)
-                let anchor = canvas.convert(e.locationInWindow, from: nil)
-                zoom(by: factor, at: anchor, duration: e.hasPreciseScrollingDeltas ? 0 : 0.115)
-            case .pan:
-                if e.hasPreciseScrollingDeltas {
-                    if !e.phase.contains(.mayBegin) { interruptNavigation() }
-                    scroll.scrollWheel(with: e)
-                } else {
-                    // O AppKit já troca os eixos com ⇧ na maioria dos mouses.
-                    var dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
-                    if e.modifierFlags.contains(.shift), dx == 0 { swap(&dx, &dy) }
-                    var target = targetViewport(for: .wheel)
-                    target.center.x -= dx * 36 / target.scale
-                    target.center.y -= dy * 36 / target.scale
-                    navigate(to: target, duration: 0.125, kind: .wheel)
-                }
-            }
-            return nil
+            return routeScroll(e, at: e.locationInWindow) ? nil : e
         default: break
         }
         return e
+    }
+
+    /// Mouse dentro da sessão em foco (cabeçalho e margens também): a rolagem é dela. Fora: do canvas.
+    /// Devolve `false` se o evento deve seguir o caminho normal (painéis, páginas).
+    func routeScroll(_ e: NSEvent, at point: NSPoint) -> Bool {
+        let destination = gesture.route(phase: e.phase, momentum: e.momentumPhase) {
+            self.scrolledCard = nil
+            guard self.isOverCanvas(point) else { return .content }
+            let card = self.canvas.anyCard(at: self.canvas.convert(point, from: nil)).flatMap { $0.focused && $0.canScroll ? $0 : nil }
+            let destination = CanvasScrollGesture.destination(modifiers: e.modifierFlags, overFocused: card != nil)
+            if destination == .content { self.scrolledCard = card }
+            return destination
+        }
+        switch destination {
+        case .content:
+            guard let card = scrolledCard else { return false }
+            // O mouse saiu com o gesto ou a inércia em curso: termina aqui, sem empurrar o canvas nem outra sessão.
+            guard card.frame.contains(canvas.convert(point, from: nil)) else { return true }
+            return card.scrollContent(e)
+        case .zoom:
+            // Soltar ⌘ durante a inércia não deve deslocar o canvas nem continuar ampliando.
+            guard e.momentumPhase.isEmpty, e.scrollingDeltaY != 0 else { return true }
+            let factor = CanvasScrollGesture.zoomFactor(delta: e.scrollingDeltaY, precise: e.hasPreciseScrollingDeltas)
+            let anchor = canvas.convert(point, from: nil)
+            zoom(by: factor, at: anchor, duration: e.hasPreciseScrollingDeltas ? 0 : 0.115)
+        case .pan:
+            if e.hasPreciseScrollingDeltas {
+                if !e.phase.contains(.mayBegin) { interruptNavigation() }
+                scroll.scrollWheel(with: e)
+            } else {
+                // O AppKit já troca os eixos com ⇧ na maioria dos mouses.
+                var dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
+                if e.modifierFlags.contains(.shift), dx == 0 { swap(&dx, &dy) }
+                var target = targetViewport(for: .wheel)
+                target.center.x -= dx * 36 / target.scale
+                target.center.y -= dy * 36 / target.scale
+                navigate(to: target, duration: 0.125, kind: .wheel)
+            }
+        }
+        return true
     }
 
     private func pulse() {
@@ -381,7 +395,7 @@ final class WorkflowView: NSView {
             tipLabel.stringValue = "Esc cancela  ·  Conectar \(from.handle) a outra sessão"
             tip.isHidden = false
         } else if canvas.nothingFocused {
-            tipLabel.stringValue = "← ↑ ↓ →  Escolher     ↩  Entrar     0  Ver tudo"
+            tipLabel.stringValue = "⇥  ← ↑ ↓ →  Escolher     ↩  Entrar     0  Ver tudo"
             tip.isHidden = false
         } else {
             tip.isHidden = true
@@ -872,6 +886,13 @@ final class WorkflowCanvas: NSView {
 
     private var readingOrder: [CanvasCard] {
         allCards.sorted { abs($0.frame.minX - $1.frame.minX) > 1 ? $0.frame.minX < $1.frame.minX : $0.frame.minY < $1.frame.minY }
+    }
+
+    /// ⌃⇥: solta a sessão em foco, deixando-a escolhida; sem foco, anda entre os cartões (⇧ volta). Segurando ⌃, dá para repetir ⇥.
+    func releaseOrStep(back: Bool) {
+        if !nothingFocused || focusedPage != nil { unfocusAll(); return }
+        if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+        selectNext(back: back)
     }
 
     private func selectNext(back: Bool) {
@@ -1581,10 +1602,10 @@ final class SessionCard: CanvasCard {
     private let toolLabel: NSTextField
     private let handleLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")
-    private let linkButton = HeaderButton(symbol: "link", label: "Conectar a outra sessão")
-    private let closeButton = HeaderButton(symbol: "xmark", label: "Fechar sessão")
-    private let pinButton = HeaderButton(symbol: "pin", label: "Fixar sessão")
-    private let expandButton = HeaderButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Expandir sessão (⌘E)")
+    private let linkButton = HeaderButton(symbol: "link", label: "Conectar a outra sessão", dotted: false)
+    private let closeButton = HeaderButton(symbol: "xmark", label: "Fechar sessão", dotted: false)
+    private let pinButton = HeaderButton(symbol: "pin", label: "Fixar sessão", dotted: false)
+    private let expandButton = HeaderButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Expandir sessão (⌘E)", dotted: false)
     private let body = FlippedView()
     private let resizer = CardResizer()
     /// Por cima do terminal quando a sessão não está em foco: o clique só foca, nada chega ao terminal.
@@ -1601,6 +1622,11 @@ final class SessionCard: CanvasCard {
         canvas?.workflow?.host?.workflowFocus(session)
     }
     override func frameDidChange() { session.canvasFrame = frame }
+    override var canScroll: Bool { !session.asleep }
+    override func scrollContent(_ event: NSEvent) -> Bool {
+        session.terminal.scrollWheel(with: event)
+        return true
+    }
 
     init(session: Session) {
         self.session = session

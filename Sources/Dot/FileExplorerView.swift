@@ -4,6 +4,7 @@ import AppKit
 final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     static let width: CGFloat = 260
 
+    private let sky = DotSkyView(style: .files)
     private let header = NSTextField(labelWithString: "")
     private let scroll = NSScrollView()
     private let outline = NSOutlineView()
@@ -22,6 +23,9 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         wantsLayer = true
         layer?.backgroundColor = Theme.explorer.cgColor
 
+        sky.autoresizingMask = [.width, .height]
+        sky.frame = bounds
+        addSubview(sky)
         header.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
         header.textColor = NSColor(white: 1, alpha: 0.85)
         header.lineBreakMode = .byTruncatingMiddle
@@ -138,8 +142,7 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             cell.textField?.textColor = NSColor(white: 1, alpha: 0.9)
         } else {
             let symbol = node.isDirectory ? "folder" : "doc"
-            cell.imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+            cell.imageView?.image = .dots(symbol, side: 14)
             cell.imageView?.contentTintColor = node.isDirectory ? Theme.folderTint : Theme.icon
         }
         return cell

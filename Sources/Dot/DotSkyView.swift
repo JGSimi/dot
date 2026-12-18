@@ -1,16 +1,49 @@
 import AppKit
 import QuartzCore
 
-/// Fundo animado de pontos: forte na tela vazia, bem fraco e lento atrás do canvas. Para quando a janela não está à vista; com "Reduzir movimento" fica parado.
+/// Fundo animado de pontos, um por tela: o Saturno na tela vazia (forte) e no canvas (bem fraco e lento), e uma `DotScene`
+/// em cada uma das outras. Para quando a janela não está à vista; com "Reduzir movimento" fica parado.
 final class DotSkyView: NSView {
     enum Style {
-        case empty, canvas
-        var sky: CGFloat { self == .empty ? 0.34 : 0.1 }
+        case empty, canvas, brain, localhost, files, search, sleep, preview
+        var scene: DotScene? {
+            switch self {
+            case .empty, .canvas: nil
+            case .brain: .galaxy
+            case .localhost: .radar
+            case .files: .dunes
+            case .search: .warp
+            case .sleep: .moon
+            case .preview: .meteors
+            }
+        }
+        /// Atrás de listas e textos, só o bastante para se notar.
+        var sky: CGFloat {
+            switch self {
+            case .empty: 0.34
+            case .canvas: 0.1
+            case .brain: 0.17
+            case .localhost, .files: 0.15
+            case .search: 0.3
+            case .sleep, .preview: 0.2
+            }
+        }
         var planet: CGFloat { self == .empty ? 0.9 : 0.2 }
         /// O meteoro do mouse: quase a cor das estrelas de cada tela, só o bastante para se notar.
-        var meteor: CGFloat { self == .empty ? 0.42 : 0.17 }
+        var meteor: CGFloat { self == .empty ? 0.42 : self == .brain ? 0.24 : 0.17 }
+        /// Só nas telas abertas; nos painéis o mouse está lendo ou clicando.
+        var followsMouse: Bool { self == .empty || self == .canvas || self == .brain }
         /// No canvas o céu só deriva: poucos quadros bastam e não pesam atrás dos terminais.
-        var framesPerSecond: Double { self == .empty ? 12 : 2 }
+        /// A lua fica parada (0): pode haver várias sessões guardadas à vista.
+        var framesPerSecond: Double {
+            switch self {
+            case .empty, .search, .preview: 12
+            case .localhost: 8
+            case .brain, .files: 4
+            case .canvas: 2
+            case .sleep: 0
+            }
+        }
     }
     private let style: Style
 
@@ -67,7 +100,7 @@ final class DotSkyView: NSView {
     override func viewDidUnhide() { super.viewDidUnhide(); updateTimer() }
 
     private func updateTimer() {
-        let runs = window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor
+        let runs = style.framesPerSecond > 0 && window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         guard runs != isAnimating else { return }
         timer?.invalidate()
@@ -89,7 +122,7 @@ final class DotSkyView: NSView {
 
     private func watchMouse(_ on: Bool) {
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor); self.mouseMonitor = nil }
-        guard on else { return }
+        guard on, style.followsMouse else { return }
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
             if let self, event.window === self.window { self.followMouse(self.convert(event.locationInWindow, from: nil)) }
             return event
@@ -121,7 +154,7 @@ final class DotSkyView: NSView {
         for c in trail.heat.keys {
             // Passa por trás do Saturno e apaga perto do texto, como as estrelas.
             let level = min(trail.level(c), Int((sky.calmness(Double(c.column), Double(c.row)) * 4).rounded()))
-            guard level > 0, !sky.isPlanet(c.column, c.row) else { continue }
+            guard level > 0, style.scene != nil || !sky.isPlanet(c.column, c.row) else { continue }
             let d = DotSky.diameters[level]
             path.addEllipse(in: CGRect(x: (CGFloat(c.column) + 0.5) * cell - d / 2, y: (CGFloat(c.row) + 0.5) * cell - d / 2, width: d, height: d))
         }
@@ -155,10 +188,12 @@ final class DotSkyView: NSView {
         let stars = CGMutablePath(), planet = CGMutablePath()
         for row in 0..<sky.rows {
             for column in 0..<sky.columns {
-                let level = sky.level(column, row, at: time)
+                let level = style.scene.map {
+                    $0.level(column, row, columns: sky.columns, rows: sky.rows, at: time, calm: sky.calmness(Double(column), Double(row)))
+                } ?? sky.level(column, row, at: time)
                 guard level > 0 else { continue }
                 let d = DotSky.diameters[level]
-                (sky.isPlanet(column, row) ? planet : stars)
+                (style.scene == nil && sky.isPlanet(column, row) ? planet : stars)
                     .addEllipse(in: CGRect(x: (CGFloat(column) + 0.5) * cell - d / 2, y: (CGFloat(row) + 0.5) * cell - d / 2, width: d, height: d))
             }
         }

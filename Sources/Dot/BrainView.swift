@@ -8,6 +8,7 @@ protocol BrainHost: AnyObject {
 /// Tela do brain: teia de neurônios à esquerda, editor da nota à direita.
 final class BrainView: NSView, NSSearchFieldDelegate {
     weak var host: BrainHost?
+    private let sky = DotSkyView(style: .brain)
     let graph = BrainGraphView()
     private let editor = BrainEditor()
     private let toolbar = NSVisualEffectView()
@@ -24,6 +25,7 @@ final class BrainView: NSView, NSSearchFieldDelegate {
         wantsLayer = true
         layer?.backgroundColor = Theme.canvas.cgColor
 
+        addSubview(sky)
         graph.frame = bounds
         graph.brain = self
         addSubview(graph)
@@ -83,6 +85,8 @@ final class BrainView: NSView, NSSearchFieldDelegate {
         let gw = fullEditor ? bounds.width : bounds.width - ew
         graph.frame = NSRect(x: 0, y: 0, width: gw, height: bounds.height)
         graph.isHidden = fullEditor
+        sky.frame = graph.frame
+        sky.isHidden = fullEditor
         editor.frame = NSRect(x: bounds.width - ew, y: 0, width: ew, height: bounds.height)
         editor.isHidden = !editorOpen
         toolbar.isHidden = fullEditor
@@ -526,9 +530,6 @@ final class BrainGraphView: NSView {
     // MARK: Desenho
 
     override func draw(_ dirtyRect: NSRect) {
-        Theme.canvas.setFill()
-        bounds.fill()
-
         let focus = hovered ?? selectedID.flatMap { index[$0] }
         var lit = Set<Int>()
         if let f = focus { lit.insert(f); neighbors[f].forEach { lit.insert($0) } }
@@ -546,28 +547,22 @@ final class BrainGraphView: NSView {
             return NSRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)
         }
         var zoneTitles: [(rect: NSRect, text: NSAttributedString)] = []
+        // Apaga os pontos em volta das letras.
+        let halo = NSShadow()
+        halo.shadowColor = Theme.canvas
+        halo.shadowBlurRadius = 4
 
         // Regiões (pastas).
         for (zi, z) in zones.enumerated() {
             let c = toScreen(z.drawCenter), r = z.radius * scale
             let rect = NSRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
-            let path = NSBezierPath(ovalIn: rect)
-            z.color.withAlphaComponent(hoveredZone == zi ? 0.12 : 0.07).setFill()
-            path.fill()
-            if z.count == 0 {
-                path.setLineDash([4, 4], count: 2, phase: 0)
-                z.color.withAlphaComponent(0.35).setStroke()
-            } else {
-                z.color.withAlphaComponent(0.22).setStroke()
-            }
-            path.lineWidth = 1
-            path.stroke()
+            drawPlanet(center: c, radius: r, color: z.color.withAlphaComponent(hoveredZone == zi ? 0.5 : 0.32), hollow: z.count == 0)
 
             let title = NSMutableAttributedString(string: z.name, attributes: [
-                .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: z.color])
+                .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: z.color, .shadow: halo])
             let count = z.count == 0 ? "  vazia" : "  \(z.count)"
             title.append(NSAttributedString(string: count, attributes: [
-                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: z.color.withAlphaComponent(0.6)]))
+                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: z.color.withAlphaComponent(0.8), .shadow: halo]))
             // Acima do círculo; se bater em nota ou em outro nome de região, abaixo; senão, do lado.
             let s = title.size()
             let candidates = [NSPoint(x: c.x - s.width / 2, y: rect.minY - s.height - 6),
@@ -592,8 +587,9 @@ final class BrainGraphView: NSView {
             let mid = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
             let c = CGPoint(x: mid.x - (b.y - a.y) * 0.1, y: mid.y + (b.x - a.x) * 0.1)
             path.curve(to: b, controlPoint1: c, controlPoint2: c)
-            NSColor(white: 1, alpha: active ? 0.75 : (faded ? 0.05 : 0.2)).setStroke()
-            path.lineWidth = active ? 1.6 : 1
+            NSColor(white: 1, alpha: active ? 0.9 : (faded ? 0.1 : 0.42)).setStroke()
+            path.lineWidth = active ? 3 : 2
+            path.dotted(every: 6)
             path.stroke()
         }
 
@@ -612,13 +608,14 @@ final class BrainGraphView: NSView {
             if n.item.id == selectedID || i == hovered {
                 NSColor.white.setStroke()
                 let ring = NSBezierPath(ovalIn: NSRect(x: p.x - r - 3.5, y: p.y - r - 3.5, width: r * 2 + 7, height: r * 2 + 7))
-                ring.lineWidth = 1.5
+                ring.lineWidth = 2
+                ring.dotted(every: 4)
                 ring.stroke()
             }
             guard scale > 0.55 || lit.contains(i) || n.item.id == selectedID else { continue }
             let label = NSAttributedString(string: n.item.name, attributes: [
                 .font: NSFont.systemFont(ofSize: 11, weight: lit.contains(i) ? .medium : .regular),
-                .foregroundColor: NSColor(white: 1, alpha: faded ? 0.18 : (lit.contains(i) ? 0.95 : 0.62)),
+                .foregroundColor: NSColor(white: 1, alpha: faded ? 0.18 : (lit.contains(i) ? 0.95 : 0.74)), .shadow: halo,
             ])
             let s = label.size()
             let pri = (n.item.id == selectedID || i == hovered) ? 3 : (lit.contains(i) ? 2 : (faded ? 0 : 1))
@@ -657,6 +654,29 @@ final class BrainGraphView: NSView {
                 string: "Use Criar nota para começar.", attributes: hint.attributes(at: 0, effectiveRange: nil))
             message.draw(at: NSPoint(x: insets.left + (w - message.size().width) / 2, y: bounds.maxY - 48))
         }
+    }
+
+    /// Região: um planeta de pontos na cor dela, na mesma grade do fundo, com a luz de cima à esquerda. Vazia, só o contorno.
+    private func drawPlanet(center c: NSPoint, radius r: CGFloat, color: NSColor, hollow: Bool) {
+        let cell = DotSky.cell, path = NSBezierPath()
+        let box = NSRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2).intersection(bounds)
+        guard !box.isEmpty else { return }
+        for row in Int(box.minY / cell)...Int(box.maxY / cell) {
+            for column in Int(box.minX / cell)...Int(box.maxX / cell) {
+                let p = NSPoint(x: (CGFloat(column) + 0.5) * cell, y: (CGFloat(row) + 0.5) * cell)
+                let dx = (p.x - c.x) / r, dy = (p.y - c.y) / r, d2 = dx * dx + dy * dy
+                guard d2 < 1 else { continue }
+                let rim = r * (1 - sqrt(d2)) < cell
+                if hollow && !rim { continue }
+                let light = rim ? 0.7 : 0.12 + 0.62 * max(0, -0.55 * dx - 0.55 * dy + 0.45 * sqrt(1 - d2))
+                let level = min(3, Int(light * 4 + DotSky.dither(column, row) * 0.9))
+                guard level > 0 else { continue }
+                let d = DotSky.diameters[level]
+                path.appendOval(in: NSRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d))
+            }
+        }
+        color.setFill()
+        path.fill()
     }
 
     /// Se a nota estiver fora da vista (por exemplo, atrás do editor), centraliza nela.
@@ -853,6 +873,14 @@ final class BrainGraphView: NSView {
     }
 }
 
+private extension NSBezierPath {
+    /// Linha de pontos redondos do diâmetro da linha.
+    func dotted(every step: CGFloat) {
+        lineCapStyle = .round
+        setLineDash([0, step], count: 2, phase: 0)
+    }
+}
+
 /// Legenda: o que cada coisa significa, e um atalho para cada pasta.
 final class BrainLegend: NSVisualEffectView {
     var onZone: ((BrainGraphView.Zone) -> Void)?
@@ -948,8 +976,9 @@ final class BrainLegend: NSVisualEffectView {
                 NSBezierPath(ovalIn: NSRect(x: 9, y: 3, width: 12, height: 12)).fill()
             case .line:
                 let p = NSBezierPath()
-                p.move(to: NSPoint(x: 1, y: 9)); p.line(to: NSPoint(x: 20, y: 9))
-                p.lineWidth = 1.2
+                p.move(to: NSPoint(x: 2, y: 9)); p.line(to: NSPoint(x: 20, y: 9))
+                p.lineWidth = 2
+                p.dotted(every: 4.5)
                 p.stroke()
             }
         }
@@ -1299,8 +1328,7 @@ final class TextButton: HoverView {
         label.lineBreakMode = .byTruncatingTail
         addSubview(label)
         if let symbol {
-            icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+            icon.image = .dots(symbol, side: 13)
             icon.contentTintColor = NSColor(white: 1, alpha: 0.85)
             addSubview(icon)
         }

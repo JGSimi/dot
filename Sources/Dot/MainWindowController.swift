@@ -317,6 +317,73 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                 }
             }
         }
+        if args.contains("--test-update") {  // depuração: clica no botão de atualizar assim que ele aparece e confirma
+            Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.window, Updater.shared.update != nil else { return }
+                    if let sheet = window.attachedSheet {
+                        timer.invalidate()
+                        SessionStatus.log("teste: confirma")
+                        window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+                    } else { SessionStatus.log("teste: clica"); self.installUpdate(nil) }
+                }
+            }
+        }
+        if args.contains("--test-tab") {  // depuração: ⌃⇥ solta a sessão; ⌃⇥, ⌃⇧⇥ e ⇥ andam; Return entra. Precisa da janela na frente
+            let keys: [(String, UInt16, NSEvent.ModifierFlags)] = [
+                ("⌃⇥", 48, .control), ("⌃⇥", 48, .control), ("⌃⇧⇥", 48, [.control, .shift]), ("⇥", 48, []), ("↩", 36, [])]
+            for i in 0...keys.count {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5 + Double(i) * 0.6) { [weak self] in
+                    guard let self, let w = self.window, let canvas = self.workflow?.canvas else { return }
+                    let chosen = (canvas.selectedCard as? SessionCard)?.session.handle ?? "-"
+                    SessionStatus.log("teste: \(i == 0 ? "antes" : keys[i - 1].0): sem foco \(canvas.nothingFocused), escolhida \(chosen), atual \(self.currentSession?.handle ?? "-"), teclado em \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "-"), na frente \(w.isKeyWindow)")
+                    guard i < keys.count else { return }
+                    let (_, code, mods) = keys[i], text = code == 48 ? "\t" : "\r"
+                    if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: w.windowNumber, context: nil, characters: text,
+                                                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) { NSApp.postEvent(e, atStart: false) }
+                }
+            }
+        }
+        if args.contains("--files") {  // depuração: abre o explorador de arquivos
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.toggleExplorer(nil) }
+        }
+        if args.contains("--search") {  // depuração: abre a busca
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.toggleSearch(nil) }
+        }
+        if args.contains("--test-sleep") {  // depuração: fixa e fecha a sessão atual, que fica guardada
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self, let s = self.currentSession else { return }
+                self.workflowTogglePin(s)
+                self.close(s)
+            }
+        }
+        if args.contains("--test-scroll") {  // depuração: com a 1ª sessão em foco, rola dentro, no cabeçalho, na borda, fora e ao sair no meio do gesto
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self, let flow = self.workflow, let s = self.currentSession,
+                      let card = flow.canvas.subviews.compactMap({ $0 as? SessionCard }).first(where: { $0.session === s }) else { return }
+                s.terminal.feed(text: (1...400).map { "linha \($0)\r\n" }.joined())
+                func wheel(_ name: String, _ point: NSPoint, phase: Int64? = nil) {
+                    guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: phase == nil ? .line : .pixel, wheelCount: 1, wheel1: phase == nil ? 4 : 60, wheel2: 0, wheel3: 0) else { return }
+                    if let phase { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase) }
+                    guard let e = NSEvent(cgEvent: cg) else { return }
+                    let before = s.terminal.scrollPosition
+                    let taken = flow.routeScroll(e, at: flow.canvas.convert(point, to: nil))
+                    let after = s.terminal.scrollPosition  // na mesma chamada: a saída do cliente também mexe na posição
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        SessionStatus.log("teste: \(name): tratada \(taken), terminal \(String(format: "%.3f → %.3f", before, after)), canvas em \(Int(flow.scroll.documentVisibleRect.minY))")
+                    }
+                }
+                let f = card.frame, out = NSPoint(x: f.midX, y: f.maxY + 30)
+                let steps: [(String, NSPoint, Int64?)] = [
+                    ("início, dentro", NSPoint(x: f.midX, y: f.midY), nil), ("cabeçalho", NSPoint(x: f.midX, y: f.minY + 10), nil),
+                    ("borda", NSPoint(x: f.maxX - 3, y: f.maxY - 3), nil), ("fora", out, nil), ("dentro de novo", NSPoint(x: f.midX, y: f.midY), nil),
+                    ("gesto começa dentro", NSPoint(x: f.midX, y: f.midY), 1), ("gesto sai", out, 2), ("gesto novo fora", out, 1)]
+                for (i, step) in steps.enumerated() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.6) { wheel(step.0, step.1, phase: step.2) }
+                }
+            }
+        }
         if args.contains("--test-states") {  // depuração: leva as 3 primeiras sessões a trabalhando, pronta e pedindo resposta
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
                 guard let self else { return }
@@ -544,6 +611,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             if event.type == .keyDown, let n = Self.digitKeyCodes.firstIndex(of: event.keyCode) {
                 if mods == .command { self.selectSession(at: n); return nil }
                 if mods == .control { self.selectDot(at: n); return nil }
+            }
+
+            if event.type == .keyDown, event.keyCode == 48, mods.subtracting(.shift) == .control,
+               self.isWorkflow, !self.isBrain, let canvas = self.workflow?.canvas {  // ⌃⇥ e ⌃⇧⇥
+                self.commandTimer?.invalidate()
+                self.sidebar.commandHeld = false
+                canvas.releaseOrStep(back: mods.contains(.shift))
+                return nil
             }
 
             if event.type == .flagsChanged && (mods == .command || mods == .control) {
@@ -1113,6 +1188,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if isBrain { exitBrain() }
         if !isWorkflow { enterWorkflow() }
         DispatchQueue.main.async { [weak self] in self?.workflow?.canvas.unfocusAll() }
+    }
+
+    /// Botão da lateral (ou o menu, com a versão já baixada). Pergunta antes: reabrir encerra o que roda nos terminais.
+    @objc func installUpdate(_ sender: Any?) {
+        guard let window, window.attachedSheet == nil, let update = Updater.shared.update else { return }
+        guard update.install != nil else { Updater.shared.install(); return }
+        let working = dots.flatMap(\.sessions).filter { $0.activity == .working }.count
+        let a = NSAlert()
+        a.messageText = "Atualizar para o Dot \(update.version)?"
+        a.informativeText = [
+            update.notes,
+            "O Dot fecha e abre de novo. As conversas voltam; o que estiver rodando nos terminais é encerrado.",
+            working == 0 ? "" : working == 1 ? "1 sessão está trabalhando e será interrompida." : "\(working) sessões estão trabalhando e serão interrompidas.",
+        ].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        a.addButton(withTitle: "Atualizar e reabrir")
+        a.addButton(withTitle: "Depois")
+        a.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { Updater.shared.install() } }
     }
 
     @objc func toggleCanvasHaptics(_ sender: NSMenuItem) {

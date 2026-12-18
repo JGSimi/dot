@@ -29,11 +29,11 @@ final class CanvasNavigationTests: XCTestCase {
     }
 
     func testFocusedContentOnlyReceivesUnmodifiedScroll() {
-        XCTAssertEqual(CanvasScrollGesture.destination(modifiers: [], overFocusedBody: true), .content)
-        XCTAssertEqual(CanvasScrollGesture.destination(modifiers: [], overFocusedBody: false), .pan)
-        XCTAssertEqual(CanvasScrollGesture.destination(modifiers: .option, overFocusedBody: true), .pan)
+        XCTAssertEqual(CanvasScrollGesture.destination(modifiers: [], overFocused: true), .content)
+        XCTAssertEqual(CanvasScrollGesture.destination(modifiers: [], overFocused: false), .pan)
+        XCTAssertEqual(CanvasScrollGesture.destination(modifiers: .option, overFocused: true), .pan)
         for flags: NSEvent.ModifierFlags in [.command, .control, [.command, .option]] {
-            XCTAssertEqual(CanvasScrollGesture.destination(modifiers: flags, overFocusedBody: true), .zoom)
+            XCTAssertEqual(CanvasScrollGesture.destination(modifiers: flags, overFocused: true), .zoom)
         }
     }
 

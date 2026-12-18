@@ -60,6 +60,10 @@ for revogada, o João roda numa janela do terminal fora do Claude Code (com `!` 
 com uma senha de app nova de account.apple.com › Iniciar sessão e segurança › Senhas de app. Nunca pedir a senha
 no chat.
 
+Aviso de versão nova: o app checa ao abrir e de hora em hora, baixa sozinho e mostra na lateral, acima do globo, um botão
+laranja com a seta descendo (`UpdateButton`), só enquanto há versão pronta. Clicar pergunta e reabre na versão nova
+(a folha diz quantas sessões estão trabalhando); sem clicar, ela entra quando o usuário fecha o Dot.
+
 Atualização automática (Sparkle 2, `Updater.swift`): a chave privada EdDSA fica só no Keychain de quem lança
 (nunca no repositório); a pública está em `SUPublicEDKey` no `Resources/Info.plist`. Criada uma vez pelo João com
 `.build/artifacts/sparkle/Sparkle/bin/generate_keys` (mostra a pública); backup com `generate_keys -x <arquivo>`
@@ -83,6 +87,11 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   saiu sozinho. Reabrir troca a `Session` por outra no mesmo lugar (`replace`). Para tirar de vez: desafixar e fechar.
   Um dot nunca fica sem sessões: o fixo guarda a última. Dots fixos ficam em `pinnedDots`; o resto, em `SessionLocation`
   (campo novo ali tem de ser opcional, senão a lista salva por versões anteriores não abre e tudo se perde).
+- **Um fundo de pontos por tela** (`DotScene` é a conta, `DotSkyView.Style` diz cena, força e quadros por segundo): tela vazia e
+  canvas = céu com Saturno; brain = galáxia; localhost = radar; arquivos = dunas; busca = salto no espaço; sessão guardada = lua
+  (parada); arquivo sem visualização = meteoros. Sempre cinza e fraco atrás de texto (`quiet` apaga em volta dele). Tela nova =
+  um caso novo em `DotScene`, não em `DotSky`, que tem de dar os mesmos pontos do site. Texto e código não levam fundo.
+  No brain, cada região é um planeta de pontos na cor da pasta (vazia = só o contorno) e cada ligação, uma linha pontilhada.
 - **Céu de pontos** (`DotSky` é a conta, `DotSkyView` desenha): fundo animado da tela vazia e, bem mais fraco e a 2 quadros
   por segundo, do canvas (entre a grade e os cartões, parado em relação à janela). O Saturno é a marca do Dot e o único
   com cor. Sem mascote: o João vetou a bolinha com olhos. Para fora da vista e com "Reduzir movimento". O mouse risca um
@@ -119,6 +128,8 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - **Ícones em pontos** (`DotMatrix.swift`): a lateral fala a língua do céu. `DotPattern` é o desenho (`o` aceso, `.` vazio):
   letras 5 × 7 e botões 9 × 9; `DotMatrixLayer` pinta. Ícone novo na lateral = um desenho novo ali, não um SF Symbol.
   Passar o mouse faz uma onda curta pelos pontos (não com "Reduzir movimento"). Cor só no projeto, no uso e na atenção.
+  Nas outras telas, `DotPattern.symbols` troca o SF Symbol pelo desenho de mesmo nome (`NSImage.dots`); `symbol:` novo sem
+  desenho ali faz o teste falhar. Os botões dos cartões do canvas seguem em SF Symbols (`HeaderButton(dotted: false)`).
 - Ícone do dot: com 1 sessão, a inicial em pontos na cor do projeto (casa no Global); com várias, grade de blocos de pontos
   que se arruma sozinha (2 lado a lado,
   3 = 2 + 1 larga, 4 = 2×2, depois 3 colunas), sessão atual acesa, célula laranja = sessão pedindo atenção.
@@ -135,7 +146,8 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - **Modo workflow** (`WorkflowView.swift`), a vista padrão: o app abre no canvas. O botão de expandir no cabeçalho
   do cartão (ou `⌘E`) deixa a sessão na janela toda, com a barra de sessões; o botão do canto direito da barra
   (ou `⌘E`) volta ao canvas. Inspirado no Freeform: troca a área do terminal por um canvas infinito com grade de pontos de 24 pt (`CanvasStyle`). Gestos (monitor local de eventos):
-  dois dedos movem o canvas (na sessão em foco, rolam o terminal), pinça e ⌘+rolagem dão zoom no cursor, toque
+  dois dedos movem o canvas; com uma sessão em foco, rolam a sessão enquanto o mouse está dentro do cartão (cabeçalho e borda
+  também) e o canvas fora dele (`routeScroll`; o gesto fica com quem o começou). Sessão guardada não tem o que rolar. Pinça e ⌘+rolagem dão zoom no cursor, toque
   duplo de dois dedos aproxima a sessão ou enquadra tudo, arrastar o fundo move, clique duplo no fundo enquadra.
   Cada dot é uma área com nome, contagem e "Nova sessão"; cada sessão é um cartão com o terminal funcionando.
   Arrastar o cabeçalho move na grade, com guias amarelas de alinhamento; a alça no canto redimensiona na grade;
@@ -208,7 +220,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   prévia ao passar o mouse, busca (⌘F), "Criar nota" pergunta a pasta. Clicar abre o editor à direita (salva
   sozinho; o nome do arquivo é o título; `[[ligação]]` clicável cria a nota se não existir; "Ligada a" embaixo).
   Atualiza sozinho via FSEvents quando uma sessão grava. Cada dot aberto ganha `projetos/<nome>.md` se faltar.
-- Teclado no canvas: clique no fundo ou `⌥⌘E` solta a sessão; setas/Tab escolhem o cartão (anel tracejado),
+- Teclado no canvas: `⌃⇥`, clique no fundo ou `⌥⌘E` solta a sessão em foco (sem foco, `⌃⇥`/`⌃⇧⇥` andam como Tab); setas/Tab escolhem o cartão (anel tracejado),
   Return entra, `+`/`−` zoom, `0` mostra tudo. No brain, setas andam entre notas e Return abre.
 - Sem nenhum dot (fechou a última sessão), a janela fica com a tela vazia: "Abrir projeto" e reabrir o último.
 - Pastas do brain ficam sem acento no disco (links das sessões dependem disso); a tela mostra
@@ -222,6 +234,9 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   `--hud` dispara o aviso de troca antes do snapshot; `--hittest` grava quem recebe clique na barra;
   `--snapshot-delay <s>`; `--expanded` abre com a sessão expandida (sem canvas); `--usage-demo` mostra o uso do plano com números fixos, sem ler credenciais; `--localhost` abre o painel de localhost;
   `--open-page <porta>` abre a página no canvas após 3 s; `--empty` fecha todas as sessões (tela vazia);
+  `--files` e `--search` abrem o explorador e a busca; `--update-demo` mostra o botão de versão nova e `--test-update` clica e
+  confirma; `--test-tab` manda ⌃⇥, ⇥ e Return; `--test-scroll` rola dentro e fora da sessão em foco; `--test-sleep` fixa e
+  fecha a sessão atual (os `--test-*` registram no `--status-log`);
   `--test-mouse` dá voltas com um mouse de mentira por 6 s (meteoro do mouse);
   `--canvas-keys` abre o workflow com o canvas no teclado; `--brain` abre no brain; `--brain-root <pasta>`
   usa outro brain (teste); `--brain-open <arquivo>` abre uma nota; `--connect-first-two` conecta as 2 primeiras sessões
@@ -271,6 +286,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - `Sources/Dot/SessionBarView.swift`: barra de sessões, pílulas e aviso de troca.
 - `Sources/Dot/PreviewView.swift`: pré-visualização. `DotTerminalView.swift`: terminal que aceita arquivos arrastados.
 - `Sources/Dot/Dot.swift`: `Session` (terminal + processo) e `Dot` (pasta + sessões).
+- `Sources/Dot/DotScene.swift`: os fundos das outras telas.
 - `Sources/Dot/DotSky.swift`, `MeteorTrail.swift`, `DotSkyView.swift`: céu de pontos, meteoro do mouse, desenho. O primeiro só usa Foundation, porque o script do ícone o inclui.
 - `Sources/Dot/SleepView.swift`: sessão fechada e guardada, por cima do terminal.
 - `Sources/Dot/SessionStatus.swift`: hooks, script e vigia do estado das sessões (barra do cartão no canvas).

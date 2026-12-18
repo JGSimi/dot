@@ -158,6 +158,7 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
     var projects: [(name: String, directory: URL)] = [] { didSet { if oldValue.map(\.directory) != projects.map(\.directory) { rebuildList() } } }
     var currentDirectory: URL? { didSet { if oldValue != currentDirectory { rebuildList() } } }
 
+    private let sky = DotSkyView(style: .localhost)
     private let divider = PreviewDivider()
     private let header = FlippedView()
     private let titleLabel = NSTextField(labelWithString: "Servidores locais")
@@ -193,6 +194,9 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
         wantsLayer = true
         layer?.backgroundColor = Theme.explorer.cgColor
 
+        sky.autoresizingMask = [.width, .height]
+        sky.frame = bounds
+        addSubview(sky)
         divider.onDrag = { [weak self] dx in self?.onResize?(dx) }
         addSubview(header)
         titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
@@ -383,6 +387,7 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
     private func updateHeader() {
         let browsing = !(web?.isHidden ?? true)
         titleLabel.isHidden = browsing
+        sky.isHidden = browsing
         backButton.isHidden = !browsing
         address.isHidden = !browsing
         externalButton.isHidden = !browsing
@@ -515,7 +520,7 @@ final class ServerRow: HoverView {
         detail.lineBreakMode = .byTruncatingTail
         detail.frame = NSRect(x: 12, y: 28, width: 10, height: 16)
         addSubview(detail)
-        let chevron = NSImageView(image: NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)!)
+        let chevron = NSImageView(image: .dots("chevron.right", side: 10)!)
         chevron.contentTintColor = Theme.iconMuted
         chevron.autoresizingMask = [.minXMargin]
         addSubview(chevron)

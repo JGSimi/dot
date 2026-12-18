@@ -39,8 +39,7 @@ struct DotSky {
         guard calm > 0 else { return 0 }
         let light = Self.saturn((x - planet.x) / planet.r, (y - planet.y) / planet.r, at: t) ?? moonLight(x, y) ?? skyLight(column, row, t)
         // Matriz de Bayer: o meio-tom entre dois tamanhos vira um padrão, não um degrau.
-        let dither = Double(Self.bayer[(row & 3) * 4 + (column & 3)]) / 16
-        return min(4, max(0, Int(light * calm * 4 + dither * 0.9)))
+        return min(4, max(0, Int(light * calm * 4 + Self.dither(column, row) * 0.9)))
     }
 
     /// 0 sobre o texto, 1 longe dele.
@@ -112,6 +111,8 @@ struct DotSky {
     // MARK: Ruído
 
     private static let bayer: [Int] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+    static func dither(_ column: Int, _ row: Int) -> Double { Double(bayer[(row & 3) * 4 + (column & 3)]) / 16 }
 
     static func hash(_ x: Int, _ y: Int) -> Double {
         var h = UInt32(truncatingIfNeeded: x) &* 374_761_393 &+ UInt32(truncatingIfNeeded: y) &* 668_265_263

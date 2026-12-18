@@ -258,6 +258,7 @@ final class PreviewView: NSView {
 
 final class UnsupportedView: NSView {
     var onOpenWith: ((NSView) -> Void)?
+    private let sky = DotSkyView(style: .preview)
     private let icon = NSImageView()
     private let title = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
@@ -278,7 +279,7 @@ final class UnsupportedView: NSView {
         button.keyEquivalent = "\r"
         button.target = self
         button.action = #selector(openWith)
-        for v in [icon, title, detail, button] as [NSView] { addSubview(v) }
+        for v in [sky, icon, title, detail, button] as [NSView] { addSubview(v) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -307,6 +308,8 @@ final class UnsupportedView: NSView {
         button.sizeToFit()
         let bw = max(button.frame.width, 140)
         button.frame = NSRect(x: cx - bw / 2, y: top + 134, width: bw, height: button.frame.height)
+        sky.frame = bounds
+        sky.quiet = NSRect(x: cx - 130, y: top, width: 260, height: 170)
     }
 
     @objc private func openWith() { onOpenWith?(button) }
@@ -317,12 +320,14 @@ final class UnsupportedView: NSView {
 final class HeaderButton: HoverView {
     var action: (() -> Void)?
     private let icon = NSImageView()
+    private let dotted: Bool
 
-    init(symbol: String, label: String) {
+    /// `dotted: false` nos cartões do canvas, que seguem com SF Symbols.
+    init(symbol: String, label: String, dotted: Bool = true) {
+        self.dotted = dotted
         super.init(frame: .zero)
         highlight.cornerRadius = Radius.control
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+        icon.image = image(symbol, label)
         icon.contentTintColor = Theme.icon
         addSubview(icon)
         toolTip = label
@@ -331,6 +336,11 @@ final class HeaderButton: HoverView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private func image(_ symbol: String, _ label: String) -> NSImage? {
+        dotted ? .dots(symbol, side: 14, label: label)
+            : NSImage(systemSymbolName: symbol, accessibilityDescription: label)?.withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+    }
 
     private var pinned = false
 
@@ -341,14 +351,13 @@ final class HeaderButton: HoverView {
         setAccessibilityLabel(label)
         guard on != pinned else { return }
         pinned = on
-        icon.image = NSImage(systemSymbolName: on ? "pin.fill" : "pin", accessibilityDescription: label)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+        icon.image = image(on ? "pin.fill" : "pin", label)
         refreshHighlight()
     }
 
     override func refreshHighlight() {
         super.refreshHighlight()
-        icon.contentTintColor = NSColor(white: 1, alpha: hovering || pinned ? 0.9 : 0.5)
+        icon.contentTintColor = NSColor(white: 1, alpha: hovering || pinned ? (dotted ? 1 : 0.9) : dotted ? 0.72 : 0.5)
     }
 
     override func accessibilityPerformPress() -> Bool { action?(); return true }
