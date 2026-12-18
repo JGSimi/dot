@@ -45,7 +45,7 @@ enum Brain {
         let prompt = """
         # Brain do Dot
         Você roda dentro do Dot. Existe um brain compartilhado por todas as sessões do Dot em \(root.path): \
-        pastas com arquivos .md ligados por [[nome-da-nota]]. O usuário vê e edita esse brain como uma teia.
+        pastas com arquivos .md ligados por [[nome-da-nota]]. O usuário vê e edita esse brain como uma galáxia: cada pasta é uma estrela, cada nota um planeta.
         - No começo de uma tarefa, leia \(root.path)/README.md e procure (grep) notas sobre o projeto e o assunto.
         - Quando surgir algo que vale além desta conversa (decisão e motivo, convenção, aprendizado, contexto de projeto), \
         grave ou atualize uma nota curta na pasta certa e ligue às notas relacionadas com [[nome-da-nota]]. Prefira atualizar a duplicar.
