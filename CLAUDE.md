@@ -215,7 +215,10 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - **Localhost** (`LocalhostView.swift`, `⌘L` ou botão do globo acima do brain): painel à direita (no lugar da
   pré-visualização) que lista os servidores locais ativos (`lsof` das portas em escuta do usuário + um GET para só
   ficar quem responde uma página HTML sem erro, um por processo e um por página; a pasta do processo diz de qual
-  projeto é; a lista é agrupada por projeto, com o dot atual primeiro). Clicar abre a página
+  projeto é; a lista é agrupada por projeto, com o dot atual primeiro). Quem não abriu página é perguntado de novo, de 2 s até
+  60 s (`Probe`): servidor que nasce com 404 aparece quando a página fica pronta. Abrir o painel ou o botão de atualizar pergunta
+  a todos na hora. Servidor aberto há um dia ou mais mostra "aberto há N dias"; o `×` da linha encerra (confirma antes e leva junto
+  os processos que ele abriu). Clicar abre a página
   num `WKWebView` ali mesmo; só endereços locais abrem, o resto vai para o navegador padrão. Vazio oferece
   "Pedir ao Claude para rodar o projeto" (aviso na fila da sessão atual). Largura salva.
 - **Páginas no canvas** (`WebCard.swift`): no workflow, "Abrir localhost" aparece no alto só quando há servidor
