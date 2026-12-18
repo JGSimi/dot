@@ -21,7 +21,7 @@ Terminal nativo de macOS para trabalhar com [Claude Code](https://claude.com/cla
 - **Localhost** (`⌘L`). Lista os servidores rodando na máquina e mostra o projeto ao lado do terminal,
   sem sair do app. No modo workflow, a página também abre como cartão no canvas.
 - **Brain** (`⌘J`). Memória compartilhada por todas as sessões: notas em Markdown em `~/.dot/brain`,
-  vistas como uma teia e editáveis no próprio app.
+  vistas como uma galáxia em 3D (cada pasta é uma estrela, cada nota um planeta) e editáveis no próprio app.
 
 ## Retomar conversas
 
