@@ -88,10 +88,10 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   Um dot nunca fica sem sessões: o fixo guarda a última. Dots fixos ficam em `pinnedDots`; o resto, em `SessionLocation`
   (campo novo ali tem de ser opcional, senão a lista salva por versões anteriores não abre e tudo se perde).
 - **Um fundo de pontos por tela** (`DotScene` é a conta, `DotSkyView.Style` diz cena, força e quadros por segundo): tela vazia e
-  canvas = céu com Saturno; brain = galáxia; localhost = radar; arquivos = dunas; busca = salto no espaço; sessão guardada = lua
+  canvas = céu com Saturno; localhost = radar; arquivos = dunas; busca = salto no espaço; sessão guardada = lua
   (parada); arquivo sem visualização = meteoros. Sempre cinza e fraco atrás de texto (`quiet` apaga em volta dele). Tela nova =
   um caso novo em `DotScene`, não em `DotSky`, que tem de dar os mesmos pontos do site. Texto e código não levam fundo.
-  No brain, cada região é um planeta de pontos na cor da pasta (vazia = só o contorno) e cada ligação, uma linha pontilhada.
+  O brain não usa fundo: a tela inteira é a galáxia em 3D (`BrainGalaxy`).
 - **Céu de pontos** (`DotSky` é a conta, `DotSkyView` desenha): fundo animado da tela vazia e, bem mais fraco e a 2 quadros
   por segundo, do canvas (entre a grade e os cartões, parado em relação à janela). O Saturno é a marca do Dot e o único
   com cor. Sem mascote: o João vetou a bolinha com olhos. Para fora da vista e com "Reduzir movimento". O mouse risca um
@@ -215,13 +215,20 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - **Brain** (`Brain.swift`, `BrainView.swift`, `⌘J` ou botão do cérebro acima dos arquivos): memória compartilhada
   entre todas as sessões. Por baixo, pastas e `.md` em `~/.dot/brain` ligados por `[[nome-da-nota]]`; toda sessão
   nasce com `--add-dir ~/.dot/brain` e `--append-system-prompt` com `~/.dot/brain-sessao.md` (consultar no começo,
-  gravar o que for durável, nunca segredos). Na tela: cada pasta de primeiro nível é uma região colorida (paleta
-  fixa), cada ponto é uma nota (maior = mais ligações), cada linha é uma ligação; legenda no canto, cartão de
-  prévia ao passar o mouse, busca (⌘F), "Criar nota" pergunta a pasta. Clicar abre o editor à direita (salva
-  sozinho; o nome do arquivo é o título; `[[ligação]]` clicável cria a nota se não existir; "Ligada a" embaixo).
+  gravar o que for durável, nunca segredos). Na tela, uma **galáxia em 3D** desenhada em pontos (pedido do João, inspirada em
+  No Man's Sky): cada pasta de primeiro nível é uma estrela colorida (paleta fixa; vazia = só o contorno), cada nota um
+  planeta em órbita dela (maior = mais ligações; com 4 ou mais ganha anel), cada `[[ligação]]` uma rota pontilhada, e as notas
+  soltas orbitam o miolo. Arrastar gira, dois dedos movem, pinça ou ⌘+rolagem aproxima no cursor; clicar na estrela (ou na
+  legenda) voa até a pasta, clicar no planeta voa até a nota e abre o editor à direita; fechar volta para onde se estava;
+  Esc, `0`, clique duplo no fundo ou "Ver tudo" mostra tudo. Passar o mouse para as órbitas, acende as rotas da nota e mostra
+  o cartão. Busca (⌘F) apaga o resto; "Criar nota" pergunta a pasta. O editor salva sozinho; o nome do arquivo é o título;
+  `[[ligação]]` clicável cria a nota se não existir; "Ligada a" embaixo.
+  A conta é pura (`BrainGalaxy`: lugares, câmera, z-buffer por célula de 5 pt, níveis e Bayer do `DotSky`) e `GalaxyBitmap`
+  pinta num `IOSurface`. 12 quadros por segundo parado, 60 ao mexer; para fora da vista e com "Reduzir movimento". Uma nota
+  nova não tira as outras da órbita. Para ver sem abrir o app: `DOT_RENDER=<pasta> swift test --filter testRenderBrain`.
   Atualiza sozinho via FSEvents quando uma sessão grava. Cada dot aberto ganha `projetos/<nome>.md` se faltar.
 - Teclado no canvas: `⌃⇥`, clique no fundo ou `⌥⌘E` solta a sessão em foco (sem foco, `⌃⇥`/`⌃⇧⇥` andam como Tab); setas/Tab escolhem o cartão (anel tracejado),
-  Return entra, `+`/`−` zoom, `0` mostra tudo. No brain, setas andam entre notas e Return abre.
+  Return entra, `+`/`−` zoom, `0` mostra tudo. No brain, setas andam entre notas, Return abre, `+`/`−` zoom e `0` mostra tudo.
 - Sem nenhum dot (fechou a última sessão), a janela fica com a tela vazia: "Abrir projeto" e reabrir o último.
 - Pastas do brain ficam sem acento no disco (links das sessões dependem disso); a tela mostra
   `Brain.displayName` ("Decisões", "Convenções").
@@ -282,7 +289,9 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   ligações e guias são camadas e a grade (`GridView`) fica atrás, no tamanho da janela; pinça e toque duplo usam o
   zoom nativo do `NSScrollView`.
 - `Sources/Dot/WebCard.swift`: base `CanvasCard` e o cartão de página. `LocalhostView.swift`: servidores e painel.
-- `Sources/Dot/Brain.swift`, `BrainView.swift`: pasta do brain e leitura da teia; teia, legenda, editor.
+- `Sources/Dot/Brain.swift`, `BrainView.swift`: pasta do brain e leitura das notas; tela, legenda, editor.
+- `Sources/Dot/BrainGalaxy.swift`, `BrainGraphView.swift`, `GalaxyBitmap.swift`: a galáxia (conta e quadro em pontos); câmera,
+  nomes, mouse e teclado; pintura.
 - `Sources/Dot/SessionBarView.swift`: barra de sessões, pílulas e aviso de troca.
 - `Sources/Dot/PreviewView.swift`: pré-visualização. `DotTerminalView.swift`: terminal que aceita arquivos arrastados.
 - `Sources/Dot/Dot.swift`: `Session` (terminal + processo) e `Dot` (pasta + sessões).

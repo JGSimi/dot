@@ -201,7 +201,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   ligações e guias são camadas e a grade (`GridView`) fica atrás, no tamanho da janela; pinça e toque duplo usam o
   zoom nativo do `NSScrollView`.
 - `Sources/Dot/WebCard.swift`: base `CanvasCard` e o cartão de página. `LocalhostView.swift`: servidores e painel.
-- `Sources/Dot/Brain.swift`, `BrainView.swift`: pasta do brain e leitura da teia; teia, legenda, editor.
+- `Sources/Dot/Brain.swift`, `BrainView.swift`: pasta do brain e leitura das notas; tela, legenda, editor.
 - `Sources/Dot/SessionBarView.swift`: barra de sessões, pílulas e aviso de troca.
 - `Sources/Dot/PreviewView.swift`: pré-visualização. `DotTerminalView.swift`: terminal que aceita arquivos arrastados.
 - `Sources/Dot/Dot.swift`: `Session` (terminal + processo) e `Dot` (pasta + sessões).

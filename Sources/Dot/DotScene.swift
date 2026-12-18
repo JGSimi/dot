@@ -1,10 +1,10 @@
 import Foundation
 
-/// Os fundos das outras telas, com os mesmos pontos do `DotSky`. Cada um diz algo do lugar: o brain é uma galáxia, o
-/// localhost um radar, os arquivos dunas, a busca um salto no espaço, a sessão guardada uma lua e o arquivo sem
-/// visualização uma chuva de meteoros. Conta pura de célula e tempo; quem desenha é `DotSkyView`.
+/// Os fundos das outras telas, com os mesmos pontos do `DotSky`. Cada um diz algo do lugar: o localhost é um radar, os
+/// arquivos dunas, a busca um salto no espaço, a sessão guardada uma lua e o arquivo sem visualização uma chuva de meteoros.
+/// Conta pura de célula e tempo; quem desenha é `DotSkyView`. O brain tem a tela dele (`BrainGalaxy`).
 enum DotScene: CaseIterable {
-    case galaxy, radar, dunes, warp, moon, meteors
+    case radar, dunes, warp, moon, meteors
 
     /// Nível (0 a 4) da célula no instante `t`. `calm` apaga perto do texto.
     func level(_ column: Int, _ row: Int, columns: Int, rows: Int, at t: Double, calm: Double = 1) -> Int {
@@ -12,7 +12,6 @@ enum DotScene: CaseIterable {
         let x = Double(column), y = Double(row), w = Double(columns), h = Double(rows)
         let light: Double
         switch self {
-        case .galaxy: light = max(Self.galaxy(x - w / 2, y - h / 2, radius: max(w, h * 1.4) * 0.5, t), Self.star(column, row, t))
         case .radar: light = Self.radar(x - w / 2, y - h, reach: max(w, h * 0.8), t)
         case .dunes: light = Self.dunes(x, y, h, t) ?? Self.star(column, row, t) * 0.8
         case .warp: light = Self.warp(x - w / 2, y - h / 2, reach: (w * w + h * h).squareRoot() / 2, t)
@@ -20,16 +19,6 @@ enum DotScene: CaseIterable {
         case .meteors: light = Self.meteors(x, y, w, t)
         }
         return min(4, max(0, Int(light * calm * 4 + DotSky.dither(column, row) * 0.9)))
-    }
-
-    /// Dois braços em espiral, vistos de lado, girando devagar em volta de um miolo claro.
-    private static func galaxy(_ dx: Double, _ dy: Double, radius: Double, _ t: Double) -> Double {
-        let a = -0.32, u = dx * cos(a) + dy * sin(a), v = (dy * cos(a) - dx * sin(a)) * 2
-        let d = (u * u + v * v).squareRoot() / radius
-        guard d < 1.15 else { return 0 }
-        let turn = 2 * atan2(v, u) - 6.5 * log(d + 0.07) - t * 0.05
-        let arm = pow(0.5 + 0.5 * cos(turn), 2.2), dust = DotSky.noise(dx * 0.22, dy * 0.3 + 9)
-        return exp(-d * d * 70) * 0.9 + arm * (1 - d / 1.15) * (0.25 + 0.75 * dust) * 0.95
     }
 
     /// Ondas saindo do pé do painel, cada vez mais fracas.

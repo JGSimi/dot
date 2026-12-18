@@ -5,11 +5,10 @@ import QuartzCore
 /// em cada uma das outras. Para quando a janela não está à vista; com "Reduzir movimento" fica parado.
 final class DotSkyView: NSView {
     enum Style {
-        case empty, canvas, brain, localhost, files, search, sleep, preview
+        case empty, canvas, localhost, files, search, sleep, preview
         var scene: DotScene? {
             switch self {
             case .empty, .canvas: nil
-            case .brain: .galaxy
             case .localhost: .radar
             case .files: .dunes
             case .search: .warp
@@ -22,7 +21,6 @@ final class DotSkyView: NSView {
             switch self {
             case .empty: 0.34
             case .canvas: 0.1
-            case .brain: 0.17
             case .localhost, .files: 0.15
             case .search: 0.3
             case .sleep, .preview: 0.2
@@ -30,16 +28,16 @@ final class DotSkyView: NSView {
         }
         var planet: CGFloat { self == .empty ? 0.9 : 0.2 }
         /// O meteoro do mouse: quase a cor das estrelas de cada tela, só o bastante para se notar.
-        var meteor: CGFloat { self == .empty ? 0.42 : self == .brain ? 0.24 : 0.17 }
+        var meteor: CGFloat { self == .empty ? 0.42 : 0.17 }
         /// Só nas telas abertas; nos painéis o mouse está lendo ou clicando.
-        var followsMouse: Bool { self == .empty || self == .canvas || self == .brain }
+        var followsMouse: Bool { self == .empty || self == .canvas }
         /// No canvas o céu só deriva: poucos quadros bastam e não pesam atrás dos terminais.
         /// A lua fica parada (0): pode haver várias sessões guardadas à vista.
         var framesPerSecond: Double {
             switch self {
             case .empty, .search, .preview: 12
             case .localhost: 8
-            case .brain, .files: 4
+            case .files: 4
             case .canvas: 2
             case .sleep: 0
             }

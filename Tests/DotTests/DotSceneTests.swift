@@ -52,7 +52,7 @@ final class DotSceneTests: XCTestCase {
             try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out).appendingPathComponent(name + ".png"))
         }
         let sizes: [(DotSkyView.Style, Int, Int, NSColor)] = [
-            (.brain, 1400, 880, Theme.canvas), (.localhost, 480, 880, Theme.explorer), (.files, 260, 880, Theme.explorer),
+            (.localhost, 480, 880, Theme.explorer), (.files, 260, 880, Theme.explorer),
             (.search, 1400, 880, NSColor(white: 0.04, alpha: 1)), (.sleep, 720, 480, Theme.background), (.preview, 480, 880, Theme.explorer)]
         for (style, w, h, color) in sizes {
             let holder = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
