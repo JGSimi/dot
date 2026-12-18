@@ -1,6 +1,6 @@
 # Dot
 
-Terminal nativo de macOS feito só para usar o Claude Code, pensado para trabalho agêntico de código.
+Terminal nativo de macOS para usar o Claude Code e o Codex, pensado para trabalho agêntico de código.
 
 ## Stack
 
@@ -238,7 +238,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - Depuração (argumentos de `open build/Dot.app --args …`): `--show-tags` liga as etiquetas como se ⌘
   estivesse pressionado; `--preview <arquivo>` abre um arquivo na visualização; `--snapshot <png>` salva a
   janela em PNG após 4 s (funciona mesmo fora de foco; Quick Look e o fundo do terminal não saem fiéis);
-  `--hud` dispara o aviso de troca antes do snapshot; `--hittest` grava quem recebe clique na barra;
+  `--hud` dispara o aviso de troca antes do snapshot;
   `--snapshot-delay <s>`; `--expanded` abre com a sessão expandida (sem canvas); `--usage-demo` mostra o uso do plano com números fixos, sem ler credenciais; `--localhost` abre o painel de localhost;
   `--open-page <porta>` abre a página no canvas após 3 s; `--empty` fecha todas as sessões (tela vazia);
   `--files` e `--search` abrem o explorador e a busca; `--update-demo` mostra o botão de versão nova e `--test-update` clica e
