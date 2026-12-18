@@ -7,6 +7,8 @@ enum Theme {
     static let caret = NSColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)
     static let selection = NSColor(srgbRed: 0.25, green: 0.27, blue: 0.32, alpha: 1)
     static let sidebar = NSColor(srgbRed: 0.13, green: 0.135, blue: 0.15, alpha: 1)
+    /// Lateral: quase o fundo do céu, só um passo acima, para os pontos aparecerem.
+    static let rail = NSColor(srgbRed: 0.1, green: 0.1, blue: 0.112, alpha: 1)
     static let explorer = NSColor(srgbRed: 0.115, green: 0.118, blue: 0.13, alpha: 1)
     static let folderTint = NSColor(srgbRed: 0.55, green: 0.68, blue: 0.85, alpha: 1)
     static let canvas = NSColor(srgbRed: 0.068, green: 0.07, blue: 0.078, alpha: 1)
@@ -70,10 +72,6 @@ enum Radius {
     static let row: CGFloat = 10
     /// Fundo do ícone da lateral.
     static let tile: CGFloat = 10
-    /// Monograma dentro do fundo do ícone (folga 5).
-    static let tileInner: CGFloat = tile - 5
-    /// Célula da grade de sessões dentro do monograma.
-    static let cell: CGFloat = 2.5
     /// Quadradinho de cor (10 pt).
     static let chip: CGFloat = 3
     /// Aviso de troca de sessão.

@@ -89,8 +89,8 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - Janela sem barra de título; tudo fica na lateral fina (46px, `SidebarView`): semáforos verticais desenhados
   à mão (os nativos ficam escondidos), um ícone por dot, `+` (abrir ou criar projeto, sessão sem projeto) e, no rodapé, os anéis de uso do plano,
   localhost, brain e arquivos.
-- **Uso do plano** (`Usage.swift`, `UsageView.swift`): um anel por ferramenta encontrada na máquina (Claude Code,
-  Codex), acima do globo. O arco e o número são a janela de limite mais perto do fim (5 h ou semana); passar o mouse
+- **Uso do plano** (`Usage.swift`, `UsageView.swift`): um anel de 20 pontos por ferramenta encontrada na máquina (Claude Code,
+  Codex), acima do globo. Os pontos acesos e o número são a janela de limite mais perto do fim (5 h ou semana); passar o mouse
   diz qual é e quando renova; clicar abre o painel com todas as janelas. Sem credencial e sem rede.
   Claude Code: toda sessão nasce com `--settings ~/.dot/claude/settings.json` (refeito a cada abertura por
   `ClaudeStatusLine.prepare()`), que põe a linha de status em `~/.dot/claude/statusline.sh`. O script guarda o
@@ -113,7 +113,11 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   Fecha no `×`, com Esc ou `⌥⌘W`.
 - Interface limpa: nenhum texto fixo na lateral. O nome aparece numa etiqueta ao passar o mouse; segurando ⌘ ou ⌃
   aparecem as etiquetas de todos os dots com o atalho.
-- Ícone do dot: com 1 sessão, monograma colorido; com várias, grade que se arruma sozinha (2 lado a lado,
+- **Ícones em pontos** (`DotMatrix.swift`): a lateral fala a língua do céu. `DotPattern` é o desenho (`o` aceso, `.` vazio):
+  letras 5 × 7 e botões 9 × 9; `DotMatrixLayer` pinta. Ícone novo na lateral = um desenho novo ali, não um SF Symbol.
+  Passar o mouse faz uma onda curta pelos pontos (não com "Reduzir movimento"). Cor só no projeto, no uso e na atenção.
+- Ícone do dot: com 1 sessão, a inicial em pontos na cor do projeto (casa no Global); com várias, grade de blocos de pontos
+  que se arruma sozinha (2 lado a lado,
   3 = 2 + 1 larga, 4 = 2×2, depois 3 colunas), sessão atual acesa, célula laranja = sessão pedindo atenção.
   Clicar numa célula vai direto para a sessão. Clique direito: nova sessão, Finder, copiar caminho, fechar.
 - Barra de sessões (`SessionBarView`) no topo do terminal, na faixa da barra de título escondida: nome do dot,
@@ -249,6 +253,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - `Sources/Dot/AppDelegate.swift`: ciclo de vida, janelas.
 - `Sources/Dot/MainWindowController.swift`: janela, dots e sessões, teclado, ações do menu.
 - `Sources/Dot/SidebarView.swift`: lateral, etiquetas, semáforos, ícone/grade do dot, botões.
+- `Sources/Dot/DotMatrix.swift`: desenhos em pontos (letras e ícones da lateral) e a camada que os pinta.
 - `Sources/Dot/Usage.swift`, `UsageView.swift`: provedores de uso do plano; anel da lateral e painel.
 - `Sources/Dot/Updater.swift`: atualização automática (Sparkle), ligada só com `SUFeedURL` no Info.plist.
 - `Sources/Dot/FileTree.swift`, `FileExplorerView.swift`, `FileIcons.swift`: árvore vigiada, explorador, ícones.

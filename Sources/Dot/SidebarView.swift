@@ -18,16 +18,16 @@ final class SidebarView: NSView {
 
     private let lights = TrafficLightsView()
     private var items: [DotItemView] = []
-    private let searchButton = IconButton(symbol: "magnifyingglass", label: "Buscar sessões e ações", shortcut: "⌘K")
+    private let searchButton = IconButton(.search, label: "Buscar sessões e ações", shortcut: "⌘K")
     private let rail = NSScrollView()
     private let projects = FlippedView()
     private weak var selectedDot: Dot?
     private var revealSelection = false
-    private let addButton = IconButton(symbol: "plus", label: "Abrir ou criar projeto", shortcut: "⌘N")
-    private let finderButton = IconButton(symbol: "folder", label: "Arquivos", shortcut: "⌘B")
-    private let brainButton = IconButton(symbol: "brain", label: "Brain", shortcut: "⌘J")
+    private let addButton = IconButton(.plus, label: "Abrir ou criar projeto", shortcut: "⌘N")
+    private let finderButton = IconButton(.folder, label: "Arquivos", shortcut: "⌘B")
+    private let brainButton = IconButton(.brain, label: "Brain", shortcut: "⌘J")
     var brainOn = false { didSet { brainButton.isOn = brainOn } }
-    private let localhostButton = IconButton(symbol: "globe", label: "Localhost", shortcut: "⌘L")
+    private let localhostButton = IconButton(.globe, label: "Localhost", shortcut: "⌘L")
     var localhostOn = false { didSet { localhostButton.isOn = localhostOn } }
     var explorerOpen = false { didSet { finderButton.isOn = explorerOpen } }
     private var hovered: NSView?
@@ -49,7 +49,7 @@ final class SidebarView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = Theme.sidebar.cgColor
+        layer?.backgroundColor = Theme.rail.cgColor
 
         addSubview(lights)
         searchButton.action = { [weak self] in self?.controller?.toggleSearch(nil) }
@@ -366,8 +366,8 @@ class HoverView: NSView {
 
 // MARK: - Ícone de um dot
 
-/// Uma sessão: monograma da pasta. Várias: grade que se arruma sozinha, uma célula por sessão
-/// (a sessão atual acesa). Segurando ⌘ no dot atual, as células mostram o número do atalho.
+/// Uma sessão: a inicial da pasta num painel de pontos. Várias: grade que se arruma sozinha, um bloco de pontos por
+/// sessão (a sessão atual acesa). Segurando ⌘ no dot atual, as células mostram o número do atalho.
 final class DotItemView: HoverView {
     static let side: CGFloat = 32
 
@@ -380,28 +380,17 @@ final class DotItemView: HoverView {
     var onNewSession: ((Dot, SessionTool) -> Void)?
     var onPin: ((Dot) -> Void)?
 
-    private let house = NSImageView.house(size: 10)
-    private let badge = CALayer()
-    private let letter = NSTextField(labelWithString: "")
-    private var cells: [CALayer] = []
+    private let badge = DotMatrixLayer()
+    private var cells: [DotMatrixLayer] = []
     private var numbers: [CATextLayer] = []
     private let attention = CALayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        // Raios concêntricos: fundo de 32px com raio 10; conteúdo a 5-6px da borda leva raio ~5.
-        badge.cornerRadius = Radius.tileInner
-        badge.cornerCurve = .continuous
         layer?.addSublayer(badge)
 
-        letter.font = NSFont.systemFont(ofSize: 11, weight: .bold)
-        letter.textColor = NSColor(white: 0.08, alpha: 1)
-        letter.alignment = .center
-        addSubview(letter)
-        addSubview(house)
-
         attention.backgroundColor = Theme.caret.cgColor
-        attention.borderColor = Theme.sidebar.cgColor
+        attention.borderColor = Theme.rail.cgColor
         attention.borderWidth = 2
         layer?.addSublayer(attention)
     }
@@ -419,38 +408,35 @@ final class DotItemView: HoverView {
         let n = dot.sessions.count
 
         badge.isHidden = multi
-        letter.isHidden = multi || dot.isGlobal
-        house.isHidden = multi || !dot.isGlobal
-        badge.backgroundColor = accent.cgColor
-        badge.opacity = dot.asleep ? 0.45 : selected ? 1 : 0.75
-        letter.stringValue = String(dot.name.filter { $0.isLetter || $0.isNumber }.prefix(1)).uppercased()  // check-ui: ok (monograma de uma letra)
+        badge.color = accent
+        badge.opacity = dot.asleep ? 0.45 : selected || hovering ? 1 : 0.75
+        badge.show(dot.isGlobal ? .house : .letter(for: dot.name), panel: (7, 7))
 
         while cells.count > (multi ? n : 0) {
             cells.removeLast().removeFromSuperlayer()
             numbers.removeLast().removeFromSuperlayer()
         }
         while cells.count < (multi ? n : 0) {
-            let c = CALayer()
-            c.cornerCurve = .continuous
-            c.cornerRadius = Radius.cell
+            let c = DotMatrixLayer()
             layer?.insertSublayer(c, below: attention)
             cells.append(c)
             let t = CATextLayer()
             t.alignmentMode = .center
             t.font = NSFont.systemFont(ofSize: 8, weight: .bold)
             t.fontSize = 7.5
-            t.foregroundColor = NSColor(white: 0.08, alpha: 1).cgColor
             t.contentsScale = window?.backingScaleFactor ?? 2
-            c.addSublayer(t)
+            layer?.insertSublayer(t, above: c)
             numbers.append(t)
         }
         for (i, c) in cells.enumerated() {
             let s = dot.sessions[i]
             let isCur = s === dot.current
             let pending = s.activity == .attention
-            c.backgroundColor = (pending ? SessionCard.attentionRed : s.needsAttention ? Theme.caret : accent).cgColor
+            c.color = pending ? SessionCard.attentionRed : s.needsAttention ? Theme.caret : accent
             c.opacity = pending || s.needsAttention ? 1 : s.asleep ? 0.18 : isCur ? (selected ? 1 : 0.8) : 0.35
             numbers[i].string = "\(i + 1)"
+            // O número fica no lugar do bloco: leva junto o aviso e qual é a sessão atual.
+            numbers[i].foregroundColor = (pending || s.needsAttention ? c.color : isCur ? Theme.textPrimary : Theme.textSecondary).cgColor
         }
         setShowNumbers(showNumbers)
 
@@ -467,21 +453,29 @@ final class DotItemView: HoverView {
         showNumbers = on
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for (i, t) in numbers.enumerated() {
+            // Número no lugar dos pontos: por cima deles não dá para ler.
             t.isHidden = !on || cells[i].bounds.width < 9 || cells[i].bounds.height < 9
+            cells[i].isHidden = !t.isHidden
         }
         CATransaction.commit()
     }
 
     override func refreshHighlight() {
-        let alpha: CGFloat = isCurrent ? 0.14 : (hovering ? 0.07 : 0)
+        let alpha: CGFloat = isCurrent ? 0.1 : (hovering ? 0.06 : 0)
         highlight.backgroundColor = NSColor(white: 1, alpha: alpha).cgColor
+        if let dot { badge.opacity = dot.asleep ? 0.45 : isCurrent || hovering ? 1 : 0.75 }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        if multi { cells.forEach { $0.ripple() } } else { badge.ripple() }
     }
 
     /// Colunas: 2 para até 4 sessões, 3 acima disso. A última linha estica para ocupar a largura.
     private func gridFrames(count n: Int, in area: NSRect) -> [NSRect] {
         let cols = n <= 4 ? 2 : 3
         let rows = Int(ceil(Double(n) / Double(cols)))
-        let gap: CGFloat = min(1.5, area.height / CGFloat(max(rows, 1)) / 3)
+        let gap: CGFloat = min(2.5, area.height / CGFloat(max(rows, 1)) / 3)
         let h = (area.height - gap * CGFloat(rows - 1)) / CGFloat(rows)
         var frames: [NSRect] = []
         for r in 0..<rows {
@@ -498,24 +492,21 @@ final class DotItemView: HoverView {
     override func layout() {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let b = bounds.insetBy(dx: 6, dy: 6)
-        badge.frame = b
+        badge.frame = bounds.insetBy(dx: 5, dy: 5)
         attention.frame = NSRect(x: bounds.maxX - 9, y: 0, width: 9, height: 9)
         attention.cornerRadius = Radius.pill(9)
         let area = bounds.insetBy(dx: 5, dy: 5)
         for (c, f) in zip(cells, gridFrames(count: cells.count, in: area)) {
             c.frame = f
+            c.show(.filled(columns: max(1, Int((f.width / 3).rounded())), rows: max(1, Int((f.height / 3).rounded()))))
         }
         for (i, t) in numbers.enumerated() {
-            let cb = cells[i].bounds
+            let cb = cells[i].frame
             t.contentsScale = window?.backingScaleFactor ?? 2
-            t.frame = NSRect(x: 0, y: (cb.height - 10) / 2, width: cb.width, height: 10)
+            t.frame = NSRect(x: cb.minX, y: cb.midY - 5, width: cb.width, height: 10)
         }
         CATransaction.commit()
         setShowNumbers(showNumbers)
-        letter.sizeToFit()
-        house.frame = b
-        letter.frame = NSRect(x: b.minX, y: b.midY - letter.frame.height / 2, width: b.width, height: letter.frame.height)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -565,23 +556,23 @@ final class DotItemView: HoverView {
     }
 }
 
-// MARK: - Botão de ícone (SF Symbol)
+// MARK: - Botão de ícone (em pontos)
 
 final class IconButton: HoverView {
     var action: (() -> Void)?
     let label: String
     let shortcut: String?
-    private let icon = NSImageView()
+    private let icon = DotMatrixLayer()
     var isOn = false { didSet { refreshHighlight() } }
 
-    init(symbol: String, label: String, shortcut: String?) {
+    init(_ pattern: DotPattern, label: String, shortcut: String?) {
         self.label = label
         self.shortcut = shortcut
         super.init(frame: .zero)
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
-        icon.contentTintColor = Theme.icon
-        addSubview(icon)
+        icon.pitch = 2.1
+        icon.color = Theme.icon
+        icon.show(pattern)
+        layer?.addSublayer(icon)
         setAccessibilityLabel(label)
         setAccessibilityRole(.button)
     }
@@ -589,8 +580,13 @@ final class IconButton: HoverView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func refreshHighlight() {
-        highlight.backgroundColor = NSColor(white: 1, alpha: isOn ? 0.14 : (hovering ? 0.07 : 0)).cgColor
-        icon.contentTintColor = (hovering || isOn) ? Theme.textPrimary : Theme.icon
+        highlight.backgroundColor = NSColor(white: 1, alpha: isOn ? 0.1 : (hovering ? 0.06 : 0)).cgColor
+        icon.color = (hovering || isOn) ? Theme.textPrimary : Theme.icon
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        icon.ripple()
     }
 
     override func accessibilityPerformPress() -> Bool { action?(); return true }
@@ -602,17 +598,6 @@ final class IconButton: HoverView {
 
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
-    }
-}
-
-extension NSImageView {
-    /// No lugar da letra, no dot das sessões sem projeto (pasta pessoal).
-    static func house(size: CGFloat) -> NSImageView {
-        let view = NSImageView()
-        view.image = NSImage(systemSymbolName: "house.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: size, weight: .bold))
-        view.contentTintColor = NSColor(white: 0.08, alpha: 1)
-        return view
     }
 }
 
