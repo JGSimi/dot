@@ -23,7 +23,7 @@ final class SidebarView: NSView {
     private let projects = FlippedView()
     private weak var selectedDot: Dot?
     private var revealSelection = false
-    private let addButton = IconButton(symbol: "plus", label: "Novo dot", shortcut: "⌘N")
+    private let addButton = IconButton(symbol: "plus", label: "Abrir ou criar projeto", shortcut: "⌘N")
     private let finderButton = IconButton(symbol: "folder", label: "Arquivos", shortcut: "⌘B")
     private let brainButton = IconButton(symbol: "brain", label: "Brain", shortcut: "⌘J")
     var brainOn = false { didSet { brainButton.isOn = brainOn } }
@@ -60,7 +60,7 @@ final class SidebarView: NSView {
         NotificationCenter.default.addObserver(self, selector: #selector(publishTags),
                                                name: NSView.boundsDidChangeNotification, object: rail.contentView)
         addSubview(rail)
-        addButton.action = { [weak self] in self?.controller?.newDot(nil) }
+        addButton.action = { [weak self] in self?.showAddMenu() }
         finderButton.action = { [weak self] in self?.controller?.toggleExplorer(nil) }
         brainButton.action = { [weak self] in self?.controller?.toggleBrain(nil) }
         localhostButton.action = { [weak self] in self?.controller?.toggleLocalhost(nil) }
@@ -72,6 +72,20 @@ final class SidebarView: NSView {
             self?.reloadUsage()
         }
         reloadUsage()
+    }
+
+    private func showAddMenu() {
+        guard let controller else { return }
+        let menu = NSMenu()
+        menu.addItem(ClosureMenuItem("Abrir projeto…") { [weak controller] in controller?.newDot(nil) })
+        menu.addItem(ClosureMenuItem("Criar projeto…") { [weak controller] in controller?.createProject(nil) })
+        menu.addItem(.separator())
+        for tool in SessionTool.allCases {
+            let item = ClosureMenuItem("Nova sessão sem projeto com \(tool.name)") { [weak controller] in controller?.openGlobal(tool) }
+            tool.style(item)
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: addButton.bounds.maxX + 4, y: 0), in: addButton)
     }
 
     /// Um anel por ferramenta encontrada (Claude Code, Codex...).
@@ -103,6 +117,7 @@ final class SidebarView: NSView {
             let v = DotItemView()
             v.onSelect = { [weak self] d in self?.controller?.select(d, feedback: true) }
             v.onClose = { [weak self] d in self?.controller?.close(d) }
+            v.onPin = { [weak self] d in self?.controller?.workflowTogglePin(d) }
             v.onNewSession = { [weak self] d, tool in
                 self?.controller?.workflowNewSession(in: d, tool: tool)
             }
@@ -132,7 +147,7 @@ final class SidebarView: NSView {
         if view.superview === projects && !rail.frame.contains(NSPoint(x: anchor.midX, y: anchor.midY)) { return nil }
         if let item = view as? DotItemView, let d = item.dot {
             let n = d.sessions.count
-            let title = n > 1 ? "\(d.name) · \(n) sessões" : d.name
+            let title = d.asleep ? "\(d.name) · fechado" : n > 1 ? "\(d.name) · \(n) sessões" : d.name
             return NameTag(anchor: anchor, title: title, shortcut: item.index <= 9 ? "⌃\(item.index)" : nil)
         }
         if let u = view as? UsageTile {
@@ -363,7 +378,9 @@ final class DotItemView: HoverView {
     var onSelect: ((Dot) -> Void)?
     var onClose: ((Dot) -> Void)?
     var onNewSession: ((Dot, SessionTool) -> Void)?
+    var onPin: ((Dot) -> Void)?
 
+    private let house = NSImageView.house(size: 10)
     private let badge = CALayer()
     private let letter = NSTextField(labelWithString: "")
     private var cells: [CALayer] = []
@@ -381,6 +398,7 @@ final class DotItemView: HoverView {
         letter.textColor = NSColor(white: 0.08, alpha: 1)
         letter.alignment = .center
         addSubview(letter)
+        addSubview(house)
 
         attention.backgroundColor = Theme.caret.cgColor
         attention.borderColor = Theme.sidebar.cgColor
@@ -401,9 +419,10 @@ final class DotItemView: HoverView {
         let n = dot.sessions.count
 
         badge.isHidden = multi
-        letter.isHidden = multi
+        letter.isHidden = multi || dot.isGlobal
+        house.isHidden = multi || !dot.isGlobal
         badge.backgroundColor = accent.cgColor
-        badge.opacity = selected ? 1 : 0.75
+        badge.opacity = dot.asleep ? 0.45 : selected ? 1 : 0.75
         letter.stringValue = String(dot.name.filter { $0.isLetter || $0.isNumber }.prefix(1)).uppercased()  // check-ui: ok (monograma de uma letra)
 
         while cells.count > (multi ? n : 0) {
@@ -430,7 +449,7 @@ final class DotItemView: HoverView {
             let isCur = s === dot.current
             let pending = s.activity == .attention
             c.backgroundColor = (pending ? SessionCard.attentionRed : s.needsAttention ? Theme.caret : accent).cgColor
-            c.opacity = pending || s.needsAttention ? 1 : isCur ? (selected ? 1 : 0.8) : 0.35
+            c.opacity = pending || s.needsAttention ? 1 : s.asleep ? 0.18 : isCur ? (selected ? 1 : 0.8) : 0.35
             numbers[i].string = "\(i + 1)"
         }
         setShowNumbers(showNumbers)
@@ -495,6 +514,7 @@ final class DotItemView: HoverView {
         CATransaction.commit()
         setShowNumbers(showNumbers)
         letter.sizeToFit()
+        house.frame = b
         letter.frame = NSRect(x: b.minX, y: b.midY - letter.frame.height / 2, width: b.width, height: letter.frame.height)
     }
 
@@ -531,9 +551,16 @@ final class DotItemView: HoverView {
         })
         m.addItem(.separator())
         let n = dot?.sessions.count ?? 1
-        m.addItem(ClosureMenuItem(n > 1 ? "Fechar dot e \(n) sessões" : "Fechar dot") { [weak self] in
-            if let d = self?.dot { self?.onClose?(d) }
+        let pinned = dot?.pinned == true
+        m.addItem(ClosureMenuItem(pinned ? "Desafixar dot" : "Fixar dot") { [weak self] in
+            if let d = self?.dot { self?.onPin?(d) }
         })
+        // Fixo e já fechado: não há o que fechar.
+        if dot.map({ d in d.sessions.contains(where: d.canClose) }) == true {
+            m.addItem(ClosureMenuItem(pinned ? "Fechar sessões" : n > 1 ? "Fechar dot e \(n) sessões" : "Fechar dot") { [weak self] in
+                if let d = self?.dot { self?.onClose?(d) }
+            })
+        }
         return m
     }
 }
@@ -575,6 +602,17 @@ final class IconButton: HoverView {
 
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    }
+}
+
+extension NSImageView {
+    /// No lugar da letra, no dot das sessões sem projeto (pasta pessoal).
+    static func house(size: CGFloat) -> NSImageView {
+        let view = NSImageView()
+        view.image = NSImage(systemSymbolName: "house.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: size, weight: .bold))
+        view.contentTintColor = NSColor(white: 0.08, alpha: 1)
+        return view
     }
 }
 

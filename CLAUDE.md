@@ -19,7 +19,8 @@ Terminal nativo de macOS feito só para usar o Claude Code, pensado para trabalh
   automática). Falha se a Apple recusar ou se a chave EdDSA do Keychain não for o par de `SUPublicEDKey`.
   `DOT_SKIP_NOTARIZE=1` só assina, sem appcast (para testar o build com runtime reforçado sem esperar a Apple).
   `DOT_NOTES="..."` vira o texto da versão no appcast.
-- `swift scripts/make-icon.swift`: gera `Resources/AppIcon.icns`.
+- `cat Sources/Dot/DotSky.swift scripts/make-icon.swift | swift -`: gera `Resources/AppIcon.icns`, `docs/icon.png` e
+  `docs/favicon.png`. O ícone é o Saturno de pontos do fundo do app, em laranja; até 64 px, a silhueta cheia.
 - `scripts/check-ui.sh`: regras fixas de interface (raio fora de `Radius`, texto com contraste abaixo de 4,5:1,
   caixa alta, nome provisório "Sessão N"). Rodar antes de commitar; falha se alguma voltar.
 - Interface: raios só de `Radius` (concêntricos: dentro de outra forma, raio de fora menos a folga); texto
@@ -69,8 +70,24 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 
 - **Dot** = uma pasta (projeto). Cada dot tem uma ou mais **sessões** (um terminal com o claude cada).
   Abrir uma pasta que já é dot só leva até ele. Use sempre "dot" e "sessão" na interface.
+- **Sessão sem projeto**: roda na pasta pessoal, no dot "Global" (ícone de casa). `Dot.isGlobal` é o único lugar que
+  decide isso: o Global não ganha nota no brain, não vira "último projeto" e não é dono dos servidores dos projetos.
+- **Criar projeto** (`ProjectCreator`, `⇧⌘N`): nome e lugar no painel do sistema; cria a pasta e abre uma sessão.
+  Nunca mexe numa pasta que já existe.
+- **Fixar** (alfinete no cabeçalho do cartão e da área do dot, clique direito ou menu Arquivo): fechar uma sessão fixa,
+  ou a última de um dot fixo, encerra o processo mas a guarda (`Session.asleep`, `SleepView`): mesmo lugar, nome e
+  conversa, com "Retomar conversa" (Return) e "Começar conversa nova". Vale para `⌘W`, `×`, fechar o dot e o shell que
+  saiu sozinho. Reabrir troca a `Session` por outra no mesmo lugar (`replace`). Para tirar de vez: desafixar e fechar.
+  Um dot nunca fica sem sessões: o fixo guarda a última. Dots fixos ficam em `pinnedDots`; o resto, em `SessionLocation`
+  (campo novo ali tem de ser opcional, senão a lista salva por versões anteriores não abre e tudo se perde).
+- **Céu de pontos** (`DotSky` é a conta, `DotSkyView` desenha): fundo animado da tela vazia e, bem mais fraco e a 2 quadros
+  por segundo, do canvas (entre a grade e os cartões, parado em relação à janela). O Saturno é a marca do Dot e o único
+  com cor. Sem mascote: o João vetou a bolinha com olhos. Para fora da vista e com "Reduzir movimento". O mouse risca um
+  meteoro (`MeteorTrail`): acende os pontos da própria grade por onde passa, na cor das estrelas, e some em 0,6 s; só
+  aparece com movimento, passa por trás do Saturno e não entra no texto nem nos cartões. O João vetou pontos flutuando em
+  volta do cursor.
 - Janela sem barra de título; tudo fica na lateral fina (46px, `SidebarView`): semáforos verticais desenhados
-  à mão (os nativos ficam escondidos), um ícone por dot, `+` (novo dot) e, no rodapé, os anéis de uso do plano,
+  à mão (os nativos ficam escondidos), um ícone por dot, `+` (abrir ou criar projeto, sessão sem projeto) e, no rodapé, os anéis de uso do plano,
   localhost, brain e arquivos.
 - **Uso do plano** (`Usage.swift`, `UsageView.swift`): um anel por ferramenta encontrada na máquina (Claude Code,
   Codex), acima do globo. O arco e o número são a janela de limite mais perto do fim (5 h ou semana); passar o mouse
@@ -105,7 +122,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - Troca de dot/sessão por atalho ou pela lateral mostra um aviso rápido no centro (`SwitchHUD`) e o terminal
   entra com esmaecimento curto. Atalho para sessão/dot inexistente toca o som de erro.
 - Atalhos (modelo de abas do navegador / espaços do Arc): `⌘T` nova sessão, `⌘W` fecha a sessão,
-  `⌘1…9` vai para a sessão, `⇧⌘[ / ⇧⌘]` sessão anterior/próxima; `⌘N` (ou `⌘O`) novo dot, `⌃1…9` vai para o
+  `⌘1…9` vai para a sessão, `⇧⌘[ / ⇧⌘]` sessão anterior/próxima; `⌥⌘T` sessão sem projeto (`⌥⇧⌘T` com Codex); `⌘N` (ou `⌘O`) abrir projeto, `⇧⌘N` criar projeto, `⌃1…9` vai para o
   dot, `⇧⌘W` fecha o dot; `⌘B` arquivos, `⌘L` localhost, `⌥⌘W` fecha a visualização. Segurar `⌘` ou `⌃` mostra os nomes e
   atalhos dos dots. ⌘1…9 e ⌃1…9 são tratados por código de tecla no monitor da janela.
 - **Modo workflow** (`WorkflowView.swift`), a vista padrão: o app abre no canvas. O botão de expandir no cabeçalho
@@ -189,13 +206,16 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - Sem nenhum dot (fechou a última sessão), a janela fica com a tela vazia: "Abrir projeto" e reabrir o último.
 - Pastas do brain ficam sem acento no disco (links das sessões dependem disso); a tela mostra
   `Brain.displayName` ("Decisões", "Convenções").
-- As sessões abertas são salvas (uma entrada por sessão) e reabertas no próximo lançamento.
+- As sessões abertas são salvas (`sessionWorkspace`, uma entrada por sessão) e reabertas no próximo lançamento, na mesma
+  conversa. O Claude só grava o histórico depois da primeira mensagem: sem ele (`ClaudeStatusLine.hasConversation`), a
+  sessão abre nova, porque `--resume` daria erro e deixaria só o shell.
 - Depuração (argumentos de `open build/Dot.app --args …`): `--show-tags` liga as etiquetas como se ⌘
   estivesse pressionado; `--preview <arquivo>` abre um arquivo na visualização; `--snapshot <png>` salva a
   janela em PNG após 4 s (funciona mesmo fora de foco; Quick Look e o fundo do terminal não saem fiéis);
   `--hud` dispara o aviso de troca antes do snapshot; `--hittest` grava quem recebe clique na barra;
   `--snapshot-delay <s>`; `--expanded` abre com a sessão expandida (sem canvas); `--usage-demo` mostra o uso do plano com números fixos, sem ler credenciais; `--localhost` abre o painel de localhost;
   `--open-page <porta>` abre a página no canvas após 3 s; `--empty` fecha todas as sessões (tela vazia);
+  `--test-mouse` dá voltas com um mouse de mentira por 6 s (meteoro do mouse);
   `--canvas-keys` abre o workflow com o canvas no teclado; `--brain` abre no brain; `--brain-root <pasta>`
   usa outro brain (teste); `--brain-open <arquivo>` abre uma nota; `--connect-first-two` conecta as 2 primeiras sessões
   após 8 s; `--test-workflow` faz as 2 primeiras trocarem mensagem pelo `dot_send` (com `--codex-dir`, Claude e Codex);
@@ -211,7 +231,10 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   texto das sessões a cada 2 s. Para testar com outra instância aberta: `open -n build/Dot.app --args --dir <pasta de
   teste>` (não use `scripts/run.sh`, que fecha todas as janelas), e apague depois as notas `projetos/<pasta>.md` que
   ela cria no brain.
-  `--dir` sobrescreve os dots salvos: guarde `defaults read dev.joao.dot openDirectories` antes.
+  `--dir` não grava por cima das sessões do usuário. `--store <nome>` usa um domínio de preferências à parte (grava e
+  restaura lá, sozinho ou com `--dir`): é o jeito de testar fechar e reabrir. Use com `--brain-root`, e apague depois com
+  `defaults delete <nome>`. `--test-pins` (com `--store` e 3 `--dir`, os 2 primeiros na mesma pasta) fixa, fecha, reabre
+  e encerra o app, registrando cada passo no `--status-log`.
 - Com o Stage Manager ligado, o Dot fora de foco vira miniatura e o print sai minúsculo: use `--snapshot`.
 - O `claude` roda dentro do shell de login do usuário (`-zsh -i -c claude`), para PATH/nvm/brew resolverem.
   Quando o claude sai, a sessão vira um shell na mesma pasta; quando o shell sai, a sessão fecha.
@@ -240,6 +263,8 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - `Sources/Dot/SessionBarView.swift`: barra de sessões, pílulas e aviso de troca.
 - `Sources/Dot/PreviewView.swift`: pré-visualização. `DotTerminalView.swift`: terminal que aceita arquivos arrastados.
 - `Sources/Dot/Dot.swift`: `Session` (terminal + processo) e `Dot` (pasta + sessões).
+- `Sources/Dot/DotSky.swift`, `MeteorTrail.swift`, `DotSkyView.swift`: céu de pontos, meteoro do mouse, desenho. O primeiro só usa Foundation, porque o script do ícone o inclui.
+- `Sources/Dot/SleepView.swift`: sessão fechada e guardada, por cima do terminal.
 - `Sources/Dot/SessionStatus.swift`: hooks, script e vigia do estado das sessões (barra do cartão no canvas).
 - `Sources/Dot/Shell.swift`: comando e ambiente da sessão.
 - `Sources/Dot/Theme.swift`, `MainMenu.swift`, `KeyRemapper.swift`, `Settings.swift`.

@@ -131,6 +131,14 @@ enum ClaudeStatusLine {
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
     }
 
+    /// O histórico desta conversa existe em disco (em qualquer pasta de projeto do Claude Code).
+    static func hasConversation(_ id: UUID, in config: URL = configDir) -> Bool {
+        let projects = config.appendingPathComponent("projects", isDirectory: true)
+        let file = id.uuidString.lowercased() + ".jsonl"
+        let folders = (try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? []
+        return folders.contains { FileManager.default.fileExists(atPath: projects.path + "/" + $0 + "/" + file) }
+    }
+
     /// Na abertura do app: escreve o script e as configurações das sessões. Refaz sempre, para seguir
     /// mudanças na linha de status do usuário.
     static func prepare() {

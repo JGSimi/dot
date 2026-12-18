@@ -12,6 +12,8 @@ protocol WorkflowHost: AnyObject {
     /// Mensagens trocadas pela ligação, da mais antiga para a mais nova.
     func workflowConversation(_ c: Connection) -> [LinkMessage]
     func workflowClose(_ session: Session)
+    func workflowTogglePin(_ session: Session)
+    func workflowTogglePin(_ dot: Dot)
     func workflowNewSession(in dot: Dot, tool: SessionTool)
     /// Sai do canvas com a sessão ocupando a janela toda.
     func workflowExpand(_ session: Session)
@@ -40,6 +42,8 @@ final class WorkflowView: NSView {
     let scroll = NSScrollView()
     let canvas = WorkflowCanvas(frame: NSRect(x: 0, y: 0, width: 19200, height: 14400))
     private let grid = GridView()
+    /// Céu de pontos bem fraco, parado em relação à janela: o canvas passa na frente.
+    private let sky = DotSkyView(style: .canvas)
     var onPending: (() -> Void)?
     private let pending = TextButton(symbol: "arrow.right.circle.fill", title: "")
     private let actions = WorkflowView.panel()
@@ -83,6 +87,13 @@ final class WorkflowView: NSView {
         grid.autoresizingMask = [.width, .height]
         grid.scroll = scroll
         addSubview(grid)
+        sky.frame = bounds
+        sky.autoresizingMask = [.width, .height]
+        sky.isOpen = { [weak self] p in
+            guard let self else { return false }
+            return !self.canvas.hasCard(at: self.canvas.convert(p, from: self.sky))
+        }
+        addSubview(sky)
         scroll.documentView = canvas
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = false
@@ -574,7 +585,7 @@ final class WorkflowView: NSView {
 
     private func dot(for s: LocalServer) -> Dot? {
         guard let dir = s.directory?.standardizedFileURL.path, let host else { return nil }
-        return host.dots.filter { let d = $0.directory.standardizedFileURL.path; return dir == d || dir.hasPrefix(d + "/") }
+        return host.dots.filter { Dot.contains(dir, in: $0.directory) }
             .max { $0.directory.path.count < $1.directory.path.count }
     }
 
@@ -733,6 +744,7 @@ final class WorkflowCanvas: NSView {
             let header = groups[gid] ?? {
                 let h = GroupHeader()
                 h.onAdd = { [weak self, weak dot] tool in if let dot { self?.host?.workflowNewSession(in: dot, tool: tool) } }
+                h.onPin = { [weak self, weak dot] in if let dot { self?.host?.workflowTogglePin(dot) } }
                 h.onConnectAll = { [weak self, weak dot] in if let dot { self?.host?.workflowConnectAll(in: dot) } }
                 addSubview(h, positioned: .below, relativeTo: portLayer)
                 groups[gid] = h
@@ -742,7 +754,7 @@ final class WorkflowCanvas: NSView {
             let missing = live.enumerated().contains { i, a in
                 live.dropFirst(i + 1).contains { b in !connections.contains { $0.same(a, b) } }
             }
-            header.update(name: dot.name, count: dot.sessions.count, color: Theme.accent(for: dot.name), canConnectAll: missing)
+            header.update(name: dot.name, count: dot.sessions.count, color: Theme.accent(for: dot.name), canConnectAll: missing, pinned: dot.pinned)
             for (i, s) in dot.sessions.enumerated() {
                 let id = ObjectIdentifier(s)
                 let card = cards[id] ?? {
@@ -946,6 +958,9 @@ final class WorkflowCanvas: NSView {
     func card(at p: NSPoint, margin: CGFloat) -> SessionCard? {
         subviews.reversed().compactMap { $0 as? SessionCard }.first { $0.frame.insetBy(dx: -margin, dy: -margin).contains(p) }
     }
+
+    /// Sessão ou página cobrindo este ponto.
+    func hasCard(at p: NSPoint) -> Bool { allCards.contains { $0.frame.contains(p) } }
 
     private func groupRect(_ dot: Dot) -> NSRect? {
         let frames = dot.sessions.compactMap(\.canvasFrame)
@@ -1485,6 +1500,8 @@ final class PortView: NSView {
 final class GroupHeader: NSView {
     var onAdd: ((SessionTool) -> Void)?
     var onConnectAll: (() -> Void)?
+    var onPin: (() -> Void)?
+    private let pin = HeaderButton(symbol: "pin", label: "Fixar dot")
     private let connectAll = TextButton(symbol: "link", title: "Conectar sessões")
     private let chip = CALayer()
     private let name = NSTextField(labelWithString: "")
@@ -1508,6 +1525,8 @@ final class GroupHeader: NSView {
         }
         connectAll.action = { [weak self] in self?.onConnectAll?() }
         connectAll.toolTip = "Conecta todas as sessões deste dot entre si, para conversarem pelo dot_send"
+        pin.action = { [weak self] in self?.onPin?() }
+        addSubview(pin)
         addSubview(name); addSubview(count); addSubview(connectAll); addSubview(add)
     }
 
@@ -1515,8 +1534,9 @@ final class GroupHeader: NSView {
 
     private var wantsConnectAll = false
 
-    func update(name n: String, count c: Int, color: NSColor, canConnectAll: Bool = false) {
+    func update(name n: String, count c: Int, color: NSColor, canConnectAll: Bool = false, pinned: Bool = false) {
         wantsConnectAll = canConnectAll
+        pin.setPinned(pinned, pin: "Fixar dot: continua aqui com as sessões fechadas", unpin: "Desafixar dot")
         name.stringValue = n
         name.lineBreakMode = .byTruncatingMiddle
         name.toolTip = n
@@ -1537,11 +1557,12 @@ final class GroupHeader: NSView {
         count.sizeToFit()
         name.sizeToFit()
         // Sem espaço para o nome, o botão some: as sessões continuam conectáveis pelos pontos azuis e pela corrente.
-        connectAll.isHidden = !wantsConnectAll || connectAll.frame.minX - count.frame.width - 46 < 100
+        connectAll.isHidden = !wantsConnectAll || connectAll.frame.minX - count.frame.width - 78 < 100
         let right = connectAll.isHidden ? add.frame.minX : connectAll.frame.minX
-        let limit = max(0, right - count.frame.width - 46)
+        let limit = max(0, right - count.frame.width - 78)
         name.frame = NSRect(x: 26, y: (bounds.height - name.frame.height) / 2, width: min(limit, name.frame.width), height: name.frame.height)
         count.frame.origin = NSPoint(x: name.frame.maxX + 8, y: (bounds.height - count.frame.height) / 2)
+        pin.frame = NSRect(x: count.frame.maxX + 6, y: (bounds.height - 26) / 2, width: 26, height: 26)
     }
 }
 
@@ -1562,6 +1583,7 @@ final class SessionCard: CanvasCard {
     private let titleLabel = NSTextField(labelWithString: "")
     private let linkButton = HeaderButton(symbol: "link", label: "Conectar a outra sessão")
     private let closeButton = HeaderButton(symbol: "xmark", label: "Fechar sessão")
+    private let pinButton = HeaderButton(symbol: "pin", label: "Fixar sessão")
     private let expandButton = HeaderButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Expandir sessão (⌘E)")
     private let body = FlippedView()
     private let resizer = CardResizer()
@@ -1632,6 +1654,11 @@ final class SessionCard: CanvasCard {
             self.canvas?.workflow?.host?.workflowExpand(self.session)
         }
         header.addSubview(expandButton)
+        pinButton.action = { [weak self] in
+            guard let self else { return }
+            self.canvas?.workflow?.host?.workflowTogglePin(self.session)
+        }
+        header.addSubview(pinButton)
         header.addSubview(linkButton)
         header.addSubview(closeButton)
 
@@ -1673,7 +1700,11 @@ final class SessionCard: CanvasCard {
 
     func update(dot: Dot, number: Int, focused: Bool, linkedTo: [String]) {
         self.focused = focused
-        shield.isHidden = focused
+        // Sessão fechada e guardada: os botões para reabrir respondem no primeiro clique.
+        shield.isHidden = focused || session.asleep
+        linkButton.isHidden = session.asleep
+        closeButton.isHidden = !dot.canClose(session)
+        pinButton.setPinned(session.pinned, pin: "Fixar sessão: ao fechar, fica aqui para reabrir", unpin: "Desafixar sessão")
         chip.backgroundColor = session.tool.color.cgColor
         if accent != Theme.accent(for: dot.name) { accent = Theme.accent(for: dot.name); shownActivity = nil }
         applyActivity(animated: false)
@@ -1705,11 +1736,12 @@ final class SessionCard: CanvasCard {
         stateLabel.sizeToFit()
         let reserved = stateLabel.isHidden ? 0 : stateLabel.frame.width + 25
         handleLabel.frame = NSRect(x: hx, y: (hh - handleLabel.frame.height) / 2,
-                                   width: max(0, min(handleLabel.frame.width, w - hx - 96 - reserved)), height: handleLabel.frame.height)
+                                   width: max(0, min(handleLabel.frame.width, w - hx - 124 - reserved)), height: handleLabel.frame.height)
         // Expandir fica no canto; fechar fica longe dele, para um não ser clicado no lugar do outro.
         expandButton.frame = NSRect(x: w - 32, y: (hh - 26) / 2, width: 26, height: 26)
         linkButton.frame = NSRect(x: w - 60, y: (hh - 26) / 2, width: 26, height: 26)
         closeButton.frame = NSRect(x: w - 88, y: (hh - 26) / 2, width: 26, height: 26)
+        pinButton.frame = NSRect(x: w - 116, y: (hh - 26) / 2, width: 26, height: 26)
         var tx = handleLabel.frame.maxX + 12
         if !stateLabel.isHidden {
             CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -1722,7 +1754,7 @@ final class SessionCard: CanvasCard {
         }
         titleLabel.sizeToFit()
         titleLabel.frame = NSRect(x: tx, y: (hh - titleLabel.frame.height) / 2,
-                                  width: max(0, closeButton.frame.minX - 8 - tx), height: titleLabel.frame.height)
+                                  width: max(0, pinButton.frame.minX - 8 - tx), height: titleLabel.frame.height)
         body.frame = NSRect(x: 0, y: hh, width: w, height: bounds.height - hh)
         // Até atribuir o mesmo tamanho invalida o buffer inteiro do SwiftTerm.
         let terminalFrame = body.bounds.insetBy(dx: 10, dy: 6)

@@ -276,7 +276,7 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
 
     private func project(for s: LocalServer) -> (name: String, directory: URL)? {
         guard let dir = s.directory?.standardizedFileURL.path else { return nil }
-        return projects.filter { dir == $0.directory.standardizedFileURL.path || dir.hasPrefix($0.directory.standardizedFileURL.path + "/") }
+        return projects.filter { Dot.contains(dir, in: $0.directory) }
             .max { $0.directory.path.count < $1.directory.path.count }
     }
 

@@ -33,7 +33,7 @@ final class TerminalWindow: NSWindow {
 }
 
 /// Janela sem barra de título com os dots à esquerda e o terminal à direita.
-final class MainWindowController: NSWindowController, NSWindowDelegate, WorkflowHost, BrainHost {
+final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation, WorkflowHost, BrainHost {
     private(set) var dots: [Dot] = []
     private(set) var currentDot: Dot?
     var currentSession: Session? { currentDot?.current }
@@ -153,6 +153,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             self.select(s, in: d)
         }
         sessionBar.onClose = { [weak self] s in self?.close(s) }
+        sessionBar.onPin = { [weak self] s in self?.workflowTogglePin(s) }
         sessionBar.onNew = { [weak self] tool in self?.createSession(tool) }
         sessionBar.onCanvas = { [weak self] in self?.toggleWorkflow(nil) }
         content.addSubview(sessionBar)
@@ -163,6 +164,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         emptyState.autoresizingMask = [.width, .height]
         emptyState.isHidden = true
         emptyState.onOpen = { [weak self] in self?.newDot(nil) }
+        emptyState.onCreate = { [weak self] in self?.createProject(nil) }
+        emptyState.onGlobal = { [weak self] tool in self?.openGlobal(tool) }
         emptyState.onOpenRecent = { [weak self] url, tool in self?.open(directory: url, tool: tool) }
         content.addSubview(emptyState)
         root.addSubview(content)
@@ -189,6 +192,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         for location in sessions {
             addSession(directory: location.directory, tool: location.tool, restoring: location)
             if location.selected { selected = dot(for: location.directory) }
+        }
+        for path in Settings.pinnedDots {
+            let directory = URL(fileURLWithPath: path, isDirectory: true)
+            if dot(for: directory) == nil, FileManager.default.fileExists(atPath: path) {
+                addSession(directory: directory, restoring: SessionLocation(directory: directory, asleep: true))
+            }
+            dot(for: directory)?.pinned = true
         }
         restoreConnections()
         Self.removeOldScreens()
@@ -223,6 +233,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         }
         if args.contains("--canvas-keys") {  // depuração: workflow com o canvas no teclado
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.navigateCanvas(nil) }
+        }
+        if args.contains("--test-mouse") {  // depuração: mouse de mentira dando voltas na janela por 6 s, a partir dos 3 s
+            var t = 0.0
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { timer in
+                    MainActor.assumeIsolated {
+                        t += 1.0 / 60
+                        guard t < 6, let window = self?.window else { timer.invalidate(); return }
+                        let size = window.frame.size
+                        let p = NSPoint(x: size.width * (0.5 + 0.38 * cos(t * 1.6)), y: size.height * (0.5 + 0.4 * sin(t * 1.6)))
+                        if let e = NSEvent.mouseEvent(with: .mouseMoved, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0) {
+                            NSApp.postEvent(e, atStart: false)
+                        }
+                    }
+                }
+            }
         }
         if args.contains("--localhost") {  // depuração: abre o painel de localhost
             DispatchQueue.main.async { [weak self] in self?.toggleLocalhost(nil) }
@@ -273,7 +300,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                 }
             }
         }
-        if args.contains("--test-states") || args.contains("--test-workflow") || args.contains("--test-links") || args.contains("--test-delivery") {
+        if args.contains("--test-states") || args.contains("--test-workflow") || args.contains("--test-links") || args.contains("--test-delivery") || args.contains("--test-pins") {
             // Pastas de teste: aceita o diálogo de confiança (seta em "Yes": Enter; senão, desce a seta).
             Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -298,6 +325,58 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
                                "Teste do Dot: responda só OK.",
                                "Teste do Dot: use a ferramenta AskUserQuestion para me perguntar se prefiro chá ou café."]
                 for (s, p) in zip(ss, prompts) { self.enqueueNotice(p, to: s) }
+            }
+        }
+        if args.contains("--test-pins") {  // depuração (com --store): fixa, fecha, reabre e encerra o app; a próxima abertura confere
+            func log(_ step: String) {
+                let text = dots.map { d in
+                    "\(d.name)\(d.pinned ? "*" : ""): " + d.sessions.map {
+                        "\($0.handle)\($0.pinned ? "*" : "") \($0.asleep ? "fechada" : "aberta") \($0.conversation?.uuidString.prefix(8) ?? "-") \($0.taskTitle ?? "")"
+                    }.joined(separator: " | ")
+                }.joined(separator: "\n  ")
+                SessionStatus.log("teste: \(step)\n  \(text)")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                guard let self, self.dots.count >= 2, self.dots[0].sessions.count >= 2 else { return }
+                self.enqueueNotice("Teste do Dot: responda só OK.", to: self.dots[0].sessions[0])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 18) {
+                    log("antes")
+                    self.workflowTogglePin(self.dots[0].sessions[0])
+                    self.workflowTogglePin(self.dots[1])
+                    self.close(self.dots[0].sessions[0])
+                    self.close(self.dots[1].sessions[0])
+                    log("fixou e fechou a 1ª sessão e o 2º dot")
+                    self.close(self.dots[0].sessions[0])
+                    self.close(self.dots[1])
+                    log("fechar de novo não tira nada")
+                    self.openGlobal(.claude)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 24) {
+                    // Return de verdade na sessão fechada: reabre, e a tecla não pode chegar ao terminal novo.
+                    self.workflowFocus(self.dots[0].sessions[0])
+                    // Sem a janela na frente, o sistema não entrega a tecla e este passo não vale.
+                    SessionStatus.log("teste: Return com a janela na frente: \(self.window?.isKeyWindow == true), foco em \(self.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "-")")
+                    for type in [NSEvent.EventType.keyDown, .keyUp] {
+                        if let w = self.window, let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                         windowNumber: w.windowNumber, context: nil, characters: "\r",
+                                                                         charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) { NSApp.postEvent(e, atStart: false) }
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 28) {
+                    log("reabriu com Return")
+                    // Com o canvas sem foco (clique no fundo), reabrir tem de devolver o foco ao cartão.
+                    self.close(self.dots[0].sessions[0])
+                    self.workflow?.canvas.unfocusAll()
+                    SessionStatus.log("teste: canvas sem foco: \(self.workflow?.canvas.nothingFocused == true)")
+                    self.dots[0].sessions[0].requestWake(fresh: false)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 34) {
+                    log("reabriu a 1ª")
+                    SessionStatus.log("teste: canvas sem foco depois de reabrir: \(self.workflow?.canvas.nothingFocused == true)")
+                    SessionStatus.log("teste: tela da 1ª:\n" + (self.dots[0].sessions[0].terminal.screenText(maxLines: 30) ?? ""))
+                    self.close(self.dots[0].sessions[0])
+                    NSApp.terminate(nil)
+                }
             }
         }
         if args.contains("--test-esc") {  // depuração: 40 s depois, foca a 3ª sessão e aperta Esc nela (o Dot volta a "parada")
@@ -500,11 +579,35 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             dots.append(d)
             return d
         }()
+        let s = makeSession(in: dot, tool: tool, at: dot.sessions.count, restoring: location)
+        if dot.current == nil || location?.selected == true { dot.current = s }
+        launch(s, location: location, picker: picker)
+        if location == nil {
+            workflow?.canvas.focusPage(nil)
+            workflow?.canvas.clearNothingFocused()
+            select(s, in: dot, feedback: true)
+            workflow?.reveal(s)
+        }
+        // Saindo da tela vazia: volta para o canvas, a vista padrão.
+        if started && dots.count == 1 && dot.sessions.count == 1 && !isWorkflow && !isBrain {
+            layoutPanels(animated: false)
+            enterWorkflow()
+        }
+    }
+
+    private func launch(_ s: Session, location: SessionLocation?, picker: Bool = false) {
+        if location?.asleep == true { s.sleep(conversation: location?.conversation) }
+        else { s.start(conversation: location?.conversation, picker: location?.picker ?? picker) }
+    }
+
+    /// Monta a sessão com o terminal na tela e tudo ligado, sem iniciar o processo.
+    private func makeSession(in dot: Dot, tool: SessionTool, at index: Int, restoring location: SessionLocation?) -> Session {
         let handle = location?.handle.flatMap { candidate in
             !candidate.isEmpty && !candidate.contains("/") && !dots.flatMap(\.sessions).contains { $0.handle == candidate }
                 ? candidate : nil
         }
-        let s = Session(directory: directory, handle: handle ?? makeHandle(for: dot), tool: tool)
+        let s = Session(directory: dot.directory, handle: handle ?? makeHandle(for: dot), tool: tool)
+        if let location { s.restore(location) }
         s.canvasFrame = location?.frame.flatMap { $0.size == CanvasStyle.legacyCardSize ? nil : $0 }
         let t = s.terminal
         t.frame = NSRect(x: 12, y: 8, width: content.bounds.width - 18,
@@ -534,7 +637,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             guard let self, let s, s !== self.currentSession else { return }
             self.workflowFocus(s)
         }
-        s.onExit = { [weak self] s in self?.remove(s) }
+        s.onExit = { [weak self] s in self?.retire(s) }
+        s.onWake = { [weak self] s, fresh in self?.wake(s, fresh: fresh) }
         s.onInboxTaken = { [weak self] s, ids in self?.inboxTaken(s, ids) }
         // Cliente fechado: novas mensagens são recusadas com o motivo. A fila fica: se for só o editor do prompt
         // (Ctrl+G), o mesmo cliente volta e recebe; se outro cliente abrir, `onIdentity` desconecta e descarta.
@@ -567,20 +671,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             self.sidebar.reload(dots: self.dots, current: self.currentDot)
             self.sessionBar.titleChanged(s)
         }
-        dot.sessions.append(s)
-        if dot.current == nil || location?.selected == true { dot.current = s }
-        s.start(conversation: location?.conversation, picker: location?.picker ?? picker)
-        if location == nil {
-            workflow?.canvas.focusPage(nil)
-            workflow?.canvas.clearNothingFocused()
-            select(s, in: dot, feedback: true)
-            workflow?.reveal(s)
-        }
-        // Saindo da tela vazia: volta para o canvas, a vista padrão.
-        if started && dots.count == 1 && dot.sessions.count == 1 && !isWorkflow && !isBrain {
-            layoutPanels(animated: false)
-            enterWorkflow()
-        }
+        dot.sessions.insert(s, at: index)
+        return s
     }
 
     /// Nome curto e único: pasta em minúsculas sem acentos/espaços + número (`dot-1`, `meu-app-2`).
@@ -643,14 +735,89 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         if dots.indices.contains(index) { select(dots[index], feedback: true) } else { NSSound.beep() }
     }
 
+    /// Fecha as sessões do dot. As fixas (ou, num dot fixo sem nenhuma, a atual) ficam guardadas, e o dot com elas.
     func close(_ dot: Dot) {
-        for s in dot.sessions { s.stop() }
-        for s in dot.sessions { remove(s) }
+        guard dot.sessions.contains(where: dot.canClose) else { NSSound.beep(); return }
+        var kept = dot.sessions.filter(\.pinned)
+        if dot.pinned, kept.isEmpty, let s = dot.current ?? dot.sessions.first { kept = [s] }
+        for s in dot.sessions where !kept.contains(where: { $0 === s }) {
+            s.stop()
+            remove(s)
+        }
+        for s in kept where !s.asleep { putToSleep(s) }
     }
 
     func close(_ session: Session) {
+        guard dot(of: session)?.canClose(session) == true else { NSSound.beep(); return }
         session.stop()
-        remove(session)
+        retire(session)
+    }
+
+    private func dot(of session: Session) -> Dot? { dots.first { $0.sessions.contains { $0 === session } } }
+
+    /// O processo acabou (fechada pelo usuário ou sozinha): sai do dot, ou fica guardada se for fixa.
+    private func retire(_ session: Session) {
+        guard !closing, let dot = dot(of: session) else { return }
+        if dot.keeps(session) && !session.asleep { putToSleep(session) } else { remove(session) }
+    }
+
+    /// Fecha sem tirar do lugar: mesmo nome, posição e conversa, prontos para reabrir.
+    private func putToSleep(_ session: Session) {
+        for c in connections where c.involves(session) { disconnect(c.a, c.b, notify: true) }
+        dropPending(of: session)
+        session.stop()
+        var location = session.location(selected: false)
+        location.asleep = true
+        replace(session, with: location)
+    }
+
+    /// Reabre uma sessão guardada, na mesma conversa ou (`fresh`) numa nova.
+    @discardableResult
+    private func wake(_ session: Session, fresh: Bool) -> Session? {
+        guard session.asleep else { return session }
+        var location = session.location(selected: false)
+        location.asleep = nil
+        if fresh {
+            location.conversation = nil
+            location.picker = false
+            location.title = nil
+        }
+        return replace(session, with: location, focus: true)
+    }
+
+    /// Troca a sessão por outra no mesmo lugar do dot e do canvas.
+    @discardableResult
+    private func replace(_ old: Session, with location: SessionLocation, focus: Bool = false) -> Session? {
+        guard let dot = dot(of: old), let i = dot.sessions.firstIndex(where: { $0 === old }) else { return nil }
+        let wasShown = old === currentSession
+        old.stop()  // a guardada não tem processo, mas tem a porta local aberta
+        old.terminal.removeFromSuperview()
+        dot.sessions.remove(at: i)
+        let s = makeSession(in: dot, tool: location.tool, at: i, restoring: location)
+        if dot.current === old { dot.current = s }
+        if focus {  // o clique no fundo ou numa página tinha tirado o foco das sessões
+            workflow?.canvas.focusPage(nil)
+            workflow?.canvas.clearNothingFocused()
+        }
+        // O cartão dá o tamanho certo ao terminal antes de o processo nascer.
+        if wasShown || focus { select(s, in: dot) } else { refresh() }
+        workflow?.layoutSubtreeIfNeeded()
+        launch(s, location: location)
+        refresh()
+        save()
+        return s
+    }
+
+    func workflowTogglePin(_ session: Session) {
+        session.pinned.toggle()
+        refresh()
+        save()
+    }
+
+    func workflowTogglePin(_ dot: Dot) {
+        dot.pinned.toggle()
+        refresh()
+        save()
     }
 
     private func remove(_ session: Session) {
@@ -705,7 +872,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
             localhost.projects = dots.map { ($0.name, $0.directory) }
             localhost.currentDirectory = currentDot?.directory
         }
-        Brain.ensureProjectNotes(dots.map { ($0.name, $0.directory.path) })
+        Brain.ensureProjectNotes(dots.filter { !$0.isGlobal }.map { ($0.name, $0.directory.path) })
         workflow?.reload()
         if explorerVisible, let d = currentDot { explorer.show(tree: d.tree, title: d.name) }
         if let d = currentDot {
@@ -716,13 +883,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     private func save() {
         Settings.openSessions = dots.flatMap { dot in
-            dot.sessions.map { session in
-                SessionLocation(directory: dot.directory, tool: session.tool, conversation: session.conversation,
-                                handle: session.handle, frame: session.canvasFrame, selected: session === currentSession,
-                                picker: session.picker)
-            }
+            dot.sessions.map { $0.location(selected: $0 === currentSession) }
         }
-        if let d = currentDot { Settings.lastDirectory = d.directory }
+        Settings.pinnedDots = dots.filter(\.pinned).map(\.directory.path)
+        if let d = currentDot, !d.isGlobal { Settings.lastDirectory = d.directory }
     }
 
     // MARK: - Busca e navegação
@@ -771,6 +935,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
         case .session(let handle):
             if let session = dots.flatMap(\.sessions).first(where: { $0.handle == handle }) { jump(to: session) }
         case .newDot: newDot(nil)
+        case .createProject: createProject(nil)
+        case .globalClaude: openGlobal(.claude)
+        case .globalCodex: openGlobal(.codex)
         case .claude: newSession(nil)
         case .codex: newCodexSession(nil)
         case .resumeClaude: resumeClaude(nil)
@@ -805,8 +972,42 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     // MARK: - Ações (menu e lateral)
 
     @objc func newDot(_ sender: Any?) {
-        guard let project = FolderPicker.chooseProject(startingAt: currentDot?.directory.deletingLastPathComponent()) else { return }
+        guard let project = FolderPicker.chooseProject(startingAt: projectsFolder) else { return }
         open(directory: project.directory, tool: project.tool)
+    }
+
+    /// Onde procurar e criar projetos: ao lado do atual.
+    private var projectsFolder: URL? {
+        currentDot.flatMap { $0.isGlobal ? nil : $0.directory.deletingLastPathComponent() }
+    }
+
+    @objc func createProject(_ sender: Any?) {
+        guard let project = ProjectCreator.choose(startingAt: projectsFolder) else { return }
+        do { try ProjectCreator.create(project.directory) } catch {
+            NSAlert(error: error).runModal()
+            return
+        }
+        open(directory: project.directory, tool: project.tool)
+    }
+
+    /// Sessão sem projeto: roda na pasta pessoal, no dot Global.
+    func openGlobal(_ tool: SessionTool) { addSession(directory: Dot.home, tool: tool) }
+    @objc func newGlobalSession(_ sender: Any?) { openGlobal(.claude) }
+    @objc func newGlobalCodexSession(_ sender: Any?) { openGlobal(.codex) }
+
+    @objc func togglePinnedSession(_ sender: Any?) { if let s = currentSession { workflowTogglePin(s) } }
+    @objc func togglePinnedDot(_ sender: Any?) { if let d = currentDot { workflowTogglePin(d) } }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(togglePinnedSession(_:)):
+            item.title = currentSession?.pinned == true ? "Desafixar sessão" : "Fixar sessão"
+            return currentSession != nil
+        case #selector(togglePinnedDot(_:)):
+            item.title = currentDot?.pinned == true ? "Desafixar dot" : "Fixar dot"
+            return currentDot != nil
+        default: return true
+        }
     }
 
     @objc func newSession(_ sender: Any?) { createSession(.claude) }
@@ -946,7 +1147,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
 
     /// Escreve o pedido na sessão atual assim que ela estiver livre.
     private func askToRunProject() {
-        guard let s = currentSession else { NSSound.beep(); return }
+        guard let s = currentSession.flatMap({ wake($0, fresh: false) }) else { NSSound.beep(); return }
         enqueueNotice("Rode o servidor de desenvolvimento deste projeto em segundo plano (sem travar esta conversa) e me diga em qual porta do localhost ele ficou.", to: s)
         if isBrain { exitBrain() }
         window?.makeFirstResponder(s.terminal)
@@ -1351,15 +1552,53 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, Workflow
     }
 }
 
+/// Cria a pasta de um projeto novo. Nunca mexe numa pasta que já existe.
+enum ProjectCreator {
+    private final class Guard: NSObject, NSOpenSavePanelDelegate {
+        /// Roda antes de o sistema perguntar se deve substituir: nome repetido volta para o campo, com o motivo.
+        func panel(_ sender: Any, userEnteredFilename name: String, confirmed: Bool) -> String? {
+            guard confirmed, let panel = sender as? NSSavePanel, let folder = panel.directoryURL,
+                  FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) else { return name }
+            panel.message = "Já existe \"\(name)\" nesta pasta. Escolha outro nome."
+            NSSound.beep()
+            return nil
+        }
+    }
+
+    static func choose(startingAt dir: URL?) -> SessionLocation? {
+        let panel = NSSavePanel(), check = Guard(), picker = FolderPicker.toolPicker()
+        panel.delegate = check
+        panel.accessoryView = picker
+        panel.title = "Criar projeto"
+        panel.message = "Dê um nome ao projeto. O Dot cria a pasta e abre uma sessão nela."
+        panel.nameFieldLabel = "Nome:"
+        panel.nameFieldStringValue = ""
+        panel.prompt = "Criar projeto"
+        panel.canCreateDirectories = true
+        panel.showsTagField = false
+        panel.directoryURL = dir ?? Settings.defaultDirectory
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return SessionLocation(directory: url, tool: SessionTool.allCases[picker.indexOfSelectedItem])
+    }
+
+    static func create(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+    }
+}
+
 enum FolderPicker {
-    static func chooseProject(startingAt dir: URL?) -> SessionLocation? {
-        let tools = SessionTool.allCases
+    static func toolPicker() -> NSPopUpButton {
         let picker = NSPopUpButton(frame: .zero)
-        picker.addItems(withTitles: tools.map { "Iniciar com " + $0.name })
+        picker.addItems(withTitles: SessionTool.allCases.map { "Iniciar com " + $0.name })
         picker.setAccessibilityLabel("Ferramenta para novos projetos")
         picker.sizeToFit()
+        return picker
+    }
+
+    static func chooseProject(startingAt dir: URL?) -> SessionLocation? {
+        let picker = toolPicker()
         guard let url = choose(startingAt: dir, accessory: picker) else { return nil }
-        return SessionLocation(directory: url, tool: tools[picker.indexOfSelectedItem])
+        return SessionLocation(directory: url, tool: SessionTool.allCases[picker.indexOfSelectedItem])
     }
 
     static func choose(startingAt dir: URL?, accessory: NSView? = nil) -> URL? {

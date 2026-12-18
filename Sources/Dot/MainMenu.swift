@@ -26,10 +26,22 @@ enum MainMenu {
         SessionTool.claude.style(resume.addItem(withTitle: "Retomar com Claude…", action: #selector(MainWindowController.resumeClaude(_:)), keyEquivalent: ""))
         SessionTool.codex.style(resume.addItem(withTitle: "Retomar com Codex…", action: #selector(MainWindowController.resumeCodex(_:)), keyEquivalent: ""))
         file.addItem(withTitle: resume.title, action: nil, keyEquivalent: "").submenu = resume
-        file.addItem(withTitle: "Novo dot…", action: #selector(MainWindowController.newDot(_:)), keyEquivalent: "n")
-        let openAlt = file.addItem(withTitle: "Novo dot…", action: #selector(MainWindowController.newDot(_:)), keyEquivalent: "o")
+        let global = file.addItem(withTitle: "Nova sessão sem projeto com Claude", action: #selector(MainWindowController.newGlobalSession(_:)), keyEquivalent: "t")
+        global.keyEquivalentModifierMask = [.command, .option]
+        SessionTool.claude.style(global)
+        let globalCodex = file.addItem(withTitle: "Nova sessão sem projeto com Codex", action: #selector(MainWindowController.newGlobalCodexSession(_:)), keyEquivalent: "t")
+        globalCodex.keyEquivalentModifierMask = [.command, .option, .shift]
+        SessionTool.codex.style(globalCodex)
+        file.addItem(.separator())
+        file.addItem(withTitle: "Abrir projeto…", action: #selector(MainWindowController.newDot(_:)), keyEquivalent: "n")
+        file.addItem(withTitle: "Criar projeto…", action: #selector(MainWindowController.createProject(_:)), keyEquivalent: "n")
+            .keyEquivalentModifierMask = [.command, .shift]
+        let openAlt = file.addItem(withTitle: "Abrir projeto…", action: #selector(MainWindowController.newDot(_:)), keyEquivalent: "o")
         openAlt.allowsKeyEquivalentWhenHidden = true
         openAlt.isHidden = true
+        file.addItem(.separator())
+        file.addItem(withTitle: "Fixar sessão", action: #selector(MainWindowController.togglePinnedSession(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Fixar dot", action: #selector(MainWindowController.togglePinnedDot(_:)), keyEquivalent: "")
         file.addItem(.separator())
         file.addItem(withTitle: "Fechar sessão", action: #selector(MainWindowController.closeSession(_:)), keyEquivalent: "w")
         file.addItem(withTitle: "Fechar dot", action: #selector(MainWindowController.closeDot(_:)), keyEquivalent: "w")

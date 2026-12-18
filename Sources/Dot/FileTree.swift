@@ -84,6 +84,10 @@ final class FileTree {
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer)
         guard let s = FSEventStreamCreate(nil, callback, &ctx, [root.url.path] as CFArray,
                                           FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.25, flags) else { return }
+        // Na pasta pessoal (sessões sem projeto), ~/Library muda o tempo todo e não interessa à árvore.
+        if Dot.isGlobal(root.url) {
+            _ = FSEventStreamSetExclusionPaths(s, [root.url.appendingPathComponent("Library").path] as CFArray)
+        }
         FSEventStreamSetDispatchQueue(s, .main)
         FSEventStreamStart(s)
         stream = s

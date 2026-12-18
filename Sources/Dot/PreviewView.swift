@@ -332,9 +332,23 @@ final class HeaderButton: HoverView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private var pinned = false
+
+    /// Botão de fixar: alfinete cheio e aceso quando fixo.
+    func setPinned(_ on: Bool, pin: String, unpin: String) {
+        let label = on ? unpin : pin
+        toolTip = label
+        setAccessibilityLabel(label)
+        guard on != pinned else { return }
+        pinned = on
+        icon.image = NSImage(systemSymbolName: on ? "pin.fill" : "pin", accessibilityDescription: label)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+        refreshHighlight()
+    }
+
     override func refreshHighlight() {
         super.refreshHighlight()
-        icon.contentTintColor = NSColor(white: 1, alpha: hovering ? 0.9 : 0.5)
+        icon.contentTintColor = NSColor(white: 1, alpha: hovering || pinned ? 0.9 : 0.5)
     }
 
     override func accessibilityPerformPress() -> Bool { action?(); return true }

@@ -11,7 +11,8 @@ enum Brain {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dot/brain", isDirectory: true)
     }()
     /// Instrução anexada ao prompt de sistema de cada sessão.
-    static let sessionPrompt = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dot/brain-sessao.md")
+    /// Fica ao lado do brain: com `--brain-root`, a instância de teste não troca a instrução das sessões do usuário.
+    static let sessionPrompt = root.deletingLastPathComponent().appendingPathComponent("brain-sessao.md")
     static let regions = ["projetos", "decisoes", "aprendizados", "convencoes"]
 
     /// Nome para mostrar: as pastas ficam sem acento no disco (os links [[...]] das sessões dependem disso),

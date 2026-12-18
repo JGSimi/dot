@@ -140,7 +140,7 @@ final class UsagePanel: NSView {
                 y += title.frame.height + 5
 
                 let bar = UsageBar(percent: w.percent, color: UsageColors.level(w.percent, base: r.color))
-                place(bar, height: 6); y += 6 + 5
+                place(bar, height: UsageBar.height); y += UsageBar.height + 5
                 if let reset = w.resetsAt {
                     let rl = label(UsageDate.resetText(reset), size: 11, color: Theme.textSecondary)
                     place(rl); y += rl.frame.height
@@ -165,30 +165,43 @@ final class UsagePanel: NSView {
     }
 }
 
-/// Barra fina de progresso (pílula).
+/// Barra de progresso em pontos, na grade da estética do Dot: cheio na cor, vazio em pontos miúdos.
 final class UsageBar: NSView {
-    private let fill = CALayer()
+    static let height: CGFloat = 13
+    private static let cell: CGFloat = 5
+    private static let rows = 3
+    private let color: NSColor
     private let percent: Double
+    override var isFlipped: Bool { true }
 
     init(percent: Double, color: NSColor) {
         self.percent = percent
+        self.color = color
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 1, alpha: 0.1).cgColor
-        fill.backgroundColor = color.cgColor
-        layer?.addSublayer(fill)
+        setAccessibilityElement(false)  // o número ao lado já diz
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func layout() {
-        super.layout()
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        layer?.cornerRadius = Radius.pill(bounds.height)
-        fill.cornerRadius = Radius.pill(bounds.height)
-        let w = percent <= 0 ? 0 : max(bounds.height, bounds.width * percent / 100)
-        fill.frame = NSRect(x: 0, y: 0, width: w, height: bounds.height)
-        CATransaction.commit()
+    /// Colunas acesas: qualquer uso acende pelo menos uma, e só 100% acende todas.
+    static func lit(percent: Double, columns: Int) -> Int {
+        guard percent > 0, columns > 0 else { return 0 }
+        if percent >= 100 { return columns }
+        return min(columns - 1, max(1, Int((percent / 100 * Double(columns)).rounded())))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let columns = Int((bounds.width + 1) / Self.cell)
+        let lit = Self.lit(percent: percent, columns: columns)
+        for column in 0..<columns {
+            let on = column < lit
+            (on ? color : NSColor(white: 1, alpha: 0.3)).setFill()
+            let d: CGFloat = on ? 4 : 1.6
+            for row in 0..<Self.rows {
+                let x = CGFloat(column) * Self.cell + 2, y = CGFloat(row) * Self.cell + 2
+                NSBezierPath(ovalIn: NSRect(x: x - d / 2, y: y - d / 2, width: d, height: d)).fill()
+            }
+        }
     }
 }
 

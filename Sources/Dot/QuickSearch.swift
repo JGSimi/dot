@@ -16,7 +16,7 @@ extension SessionActivity {
 struct SearchResult {
     enum Destination: Hashable {
         case session(String)
-        case newDot, claude, codex, resumeClaude, resumeCodex, explorer, brain, localhost, canvas, finder
+        case newDot, createProject, globalClaude, globalCodex, claude, codex, resumeClaude, resumeCodex, explorer, brain, localhost, canvas, finder
     }
 
     let destination: Destination
@@ -50,14 +50,14 @@ struct SearchResult {
                 let context = session.taskTitle == nil ? dot.name : session.handle
                 return Self(destination: .session(session.handle), title: title,
                             detail: "\(context)  ·  \(session.tool.name)", project: dot.name,
-                            activity: session.activity, shortcut: session === current ? "Atual" : "",
+                            activity: session.activity, shortcut: session === current ? "Atual" : session.asleep ? "Fechada" : "",
                             keywords: "sessão \(session.handle)")
             }
         }
         func priority(_ item: Self) -> Int {
             if item.activity == .attention { return 0 }
             if item.activity == .ready { return 1 }
-            return item.shortcut.isEmpty ? 2 : 3
+            return item.shortcut.isEmpty ? 2 : item.shortcut == "Atual" ? 3 : 4
         }
         sessions.sort { priority($0) < priority($1) }
         var actions = [
@@ -66,6 +66,9 @@ struct SearchResult {
             Self(destination: .claude, title: "Nova sessão com Claude", symbol: "plus", shortcut: "⌘T"),
             Self(destination: .resumeCodex, title: "Retomar conversa com Codex", symbol: "clock.arrow.circlepath"),
             Self(destination: .resumeClaude, title: "Retomar conversa com Claude", symbol: "clock.arrow.circlepath"),
+            Self(destination: .createProject, title: "Criar projeto", symbol: "plus.rectangle.on.folder", shortcut: "⇧⌘N", keywords: "novo dot pasta"),
+            Self(destination: .globalClaude, title: "Nova sessão sem projeto com Claude", symbol: "house", shortcut: "⌥⌘T", keywords: "global"),
+            Self(destination: .globalCodex, title: "Nova sessão sem projeto com Codex", symbol: "house", shortcut: "⌥⇧⌘T", keywords: "global"),
             Self(destination: .brain, title: brain ? "Fechar Brain" : "Abrir Brain", symbol: "brain", shortcut: "⌘J", keywords: "notas memória")
         ]
         if current != nil {
