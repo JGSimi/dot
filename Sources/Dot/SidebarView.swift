@@ -27,7 +27,7 @@ final class SidebarView: NSView {
     private let finderButton = IconButton(.folder, label: "Arquivos", shortcut: "⌘B")
     private let brainButton = IconButton(.brain, label: "Brain", shortcut: "⌘J")
     var brainOn = false { didSet { brainButton.isOn = brainOn } }
-    private let localhostButton = IconButton(.globe, label: "Localhost", shortcut: "⌘L")
+    private let localhostButton = IconButton(.globe, label: "Navegador", shortcut: "⌘L")
     var localhostOn = false { didSet { localhostButton.isOn = localhostOn } }
     var explorerOpen = false { didSet { finderButton.isOn = explorerOpen } }
     private var hovered: NSView?

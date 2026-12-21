@@ -217,19 +217,10 @@ enum LocalServers {
     /// Só endereços desta máquina.
     static func isLocal(_ url: URL?) -> Bool {
         guard let url else { return false }
-        if ["about", "data", "blob"].contains(url.scheme ?? "") { return true }
-        guard ["http", "https", "ws", "wss"].contains(url.scheme ?? ""), let host = url.host?.lowercased() else { return false }
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host?.lowercased() else { return false }
         return ["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"].contains(host) || host.hasSuffix(".localhost")
     }
 
-    /// "3000", "localhost:3000/x", "http://127.0.0.1:8080" → URL local, ou nil.
-    static func parse(_ text: String) -> URL? {
-        var t = text.trimmingCharacters(in: .whitespaces)
-        if let port = Int(t), port > 0 { t = "localhost:\(port)" }
-        if !t.contains("://") { t = "http://" + t }
-        let url = URL(string: t)
-        return isLocal(url) ? url : nil
-    }
 }
 
 // MARK: - Painel
@@ -256,8 +247,9 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
     private let sky = DotSkyView(style: .localhost)
     private let divider = PreviewDivider()
     private let header = FlippedView()
-    private let titleLabel = NSTextField(labelWithString: "Servidores locais")
-    private let backButton = HeaderButton(symbol: "chevron.left", label: "Ver servidores")
+    private let previous = HeaderButton(symbol: "chevron.left", label: "Voltar uma página", dotted: false)
+    private let next = HeaderButton(symbol: "chevron.right", label: "Avançar uma página", dotted: false)
+    private let backButton = HeaderButton(symbol: "globe", label: "Ver servidores")
     private let address = NSTextField()
     private let reloadButton = HeaderButton(symbol: "arrow.clockwise", label: "Recarregar (⌘R)")
     private let externalButton = HeaderButton(symbol: "safari", label: "Abrir no navegador padrão")
@@ -271,6 +263,8 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
     private let askButton = TextButton(symbol: "play.fill", title: "Iniciar projeto")
 
     private var web: WKWebView?
+    private var document: URL?
+    private var urlObserver: NSKeyValueObservation?
     private let failure = FlippedView()
     private let failureText = NSTextField(wrappingLabelWithString: "")
     private let retryButton = TextButton(symbol: "arrow.clockwise", title: "Tentar de novo")
@@ -294,12 +288,11 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
         addSubview(sky)
         divider.onDrag = { [weak self] dx in self?.onResize?(dx) }
         addSubview(header)
-        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.textColor = NSColor(white: 1, alpha: 0.9)
-        header.addSubview(titleLabel)
+        previous.action = { [weak self] in self?.web?.goBack() }
+        next.action = { [weak self] in self?.web?.goForward() }
         backButton.action = { [weak self] in self?.showList() }
         reloadButton.action = { [weak self] in self?.reload() }
-        externalButton.action = { [weak self] in if let u = self?.web?.url ?? self?.current { NSWorkspace.shared.open(u) } }
+        externalButton.action = { [weak self] in if let u = self?.current { NSWorkspace.shared.open(u) } }
         closeButton.action = { [weak self] in self?.onClose?() }
         address.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         address.textColor = NSColor(white: 1, alpha: 0.85)
@@ -310,11 +303,11 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
         address.wantsLayer = true
         address.layer?.cornerRadius = Radius.control
         address.layer?.cornerCurve = .continuous
-        address.placeholderString = "localhost:3000"
+        address.placeholderString = "Site ou localhost:3000"
         address.delegate = self
         address.cell?.usesSingleLineMode = true
         address.cell?.isScrollable = true
-        for v in [backButton, address, reloadButton, externalButton, closeButton] as [NSView] { header.addSubview(v) }
+        for v in [previous, next, backButton, address, reloadButton, externalButton, closeButton] as [NSView] { header.addSubview(v) }
 
         listScroll.drawsBackground = false
         listScroll.automaticallyAdjustsContentInsets = false
@@ -446,14 +439,15 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
     // MARK: Navegador
 
     func open(_ url: URL) {
-        guard LocalServers.isLocal(url) else { NSWorkspace.shared.open(url); return }
+        guard BrowserTarget.isWeb(url) || url.isFileURL else { return }
         let w = web ?? makeWeb()
         current = url
+        document = url.isFileURL ? url : nil
         failure.isHidden = true
         listScroll.isHidden = true
         empty.isHidden = true
         w.isHidden = false
-        w.load(URLRequest(url: url))
+        BrowserTarget.load(url, in: w)
         updateHeader()
         needsLayout = true
     }
@@ -469,14 +463,20 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
         w.setValue(false, forKey: "drawsBackground")
         addSubview(w, positioned: .below, relativeTo: failure)
         web = w
+        urlObserver = w.observe(\.url) { [weak self] view, _ in
+            guard let self, !view.isHidden, let url = view.url else { return }
+            self.current = url
+            self.updateHeader()
+        }
         return w
     }
 
     func reload() {
         if let w = web, !w.isHidden {
             failure.isHidden = true
-            if w.url == nil, let c = current { w.load(URLRequest(url: c)) } else { w.reload() }
+            if let c = current, w.url != c { BrowserTarget.load(c, in: w) } else { w.reload() }
         } else {
+            failure.isHidden = true
             LocalServers.recheck()
             refresh()
         }
@@ -506,67 +506,56 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
 
     private func updateHeader() {
         let browsing = !(web?.isHidden ?? true)
-        titleLabel.isHidden = browsing
         sky.isHidden = browsing
         backButton.isHidden = !browsing
-        address.isHidden = !browsing
+        previous.isHidden = !browsing
+        next.isHidden = !browsing
         externalButton.isHidden = !browsing
-        if browsing, let u = web?.url ?? current { address.stringValue = Self.display(u) }
+        if address.currentEditor() == nil { address.stringValue = current.map(BrowserTarget.display) ?? "" }
         needsLayout = true
     }
 
-    private static func display(_ u: URL) -> String {
-        var s = (u.host ?? "localhost") + (u.port.map { ":\($0)" } ?? "")
-        let rest = u.path + (u.query.map { "?" + $0 } ?? "")
-        if rest != "/" { s += rest }
-        return s
-    }
-
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        // Só endereços locais abrem aqui; o resto vai para o navegador padrão.
-        if LocalServers.isLocal(action.request.url) || !(action.targetFrame?.isMainFrame ?? true) { decisionHandler(.allow); return }
-        if let u = action.request.url, action.targetFrame?.isMainFrame ?? true { NSWorkspace.shared.open(u) }
-        decisionHandler(.cancel)
+        decisionHandler(BrowserTarget.policy(action, document: document))
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let u = action.request.url {
-            if LocalServers.isLocal(u) { webView.load(URLRequest(url: u)) } else { NSWorkspace.shared.open(u) }
-        }
+        if BrowserTarget.isWeb(action.request.url) { webView.load(action.request) }
         return nil
     }
 
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { updateHeader() }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { updateHeader() }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { current = webView.url; failure.isHidden = true; updateHeader() }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { current = webView.url; updateHeader() }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { showFailure(error) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { showFailure(error) }
 
     private func showFailure(_ error: Error) {
         if (error as NSError).code == NSURLErrorCancelled { return }
-        let where_ = current.map(Self.display) ?? "o endereço"
-        failureText.stringValue = "\(where_) não respondeu. Tente de novo ou escolha outro servidor."
+        let where_ = current.map(BrowserTarget.display) ?? "o endereço"
+        failureText.stringValue = "\(where_) não respondeu. Verifique o endereço e tente novamente."
         failure.isHidden = false
         needsLayout = true
     }
 
-    // Endereço digitado: só local.
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         if sel == #selector(insertNewline(_:)) {
-            if let u = LocalServers.parse(address.stringValue) {
+            if let u = BrowserTarget.parse(address.stringValue) {
                 open(u); window?.makeFirstResponder(web)
             } else {
                 NSSound.beep()
-                address.stringValue = current.map(Self.display) ?? ""
-                failureText.stringValue = "Este painel abre só endereços desta máquina, como localhost:3000."
+                address.stringValue = current.map(BrowserTarget.display) ?? ""
+                failureText.stringValue = "Digite um endereço como exemplo.com ou localhost:3000."
                 failure.isHidden = false
                 needsLayout = true
             }
             return true
         }
         if sel == #selector(cancelOperation(_:)) {
-            address.stringValue = current.map(Self.display) ?? ""
+            address.stringValue = current.map(BrowserTarget.display) ?? ""
+            failure.isHidden = true
             window?.makeFirstResponder(web)
             return true
         }
@@ -590,14 +579,13 @@ final class LocalhostView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFie
         header.frame = NSRect(x: 0, y: 0, width: w, height: hh)
         closeButton.frame = NSRect(x: w - 36, y: 11, width: 26, height: 26)
         reloadButton.frame = NSRect(x: closeButton.frame.minX - 30, y: 11, width: 26, height: 26)
-        if address.isHidden {
-            titleLabel.sizeToFit()
-            titleLabel.frame.origin = NSPoint(x: 16, y: (hh - titleLabel.frame.height) / 2)
-        } else {
-            backButton.frame = NSRect(x: 10, y: 11, width: 26, height: 26)
-            externalButton.frame = NSRect(x: reloadButton.frame.minX - 30, y: 11, width: 26, height: 26)
-            address.frame = NSRect(x: backButton.frame.maxX + 6, y: 13, width: max(60, externalButton.frame.minX - backButton.frame.maxX - 12), height: 22)
-        }
+        backButton.frame = NSRect(x: 10, y: 11, width: 26, height: 26)
+        previous.frame = backButton.frame.offsetBy(dx: 28, dy: 0)
+        next.frame = previous.frame.offsetBy(dx: 26, dy: 0)
+        externalButton.frame = reloadButton.frame.offsetBy(dx: -30, dy: 0)
+        let left: CGFloat = backButton.isHidden ? 16 : next.frame.maxX + 6
+        let right = externalButton.isHidden ? reloadButton.frame.minX : externalButton.frame.minX
+        address.frame = NSRect(x: left, y: 13, width: max(60, right - left - 6), height: 22)
         let body = NSRect(x: 0, y: hh, width: w, height: bounds.height - hh)
         listScroll.frame = body
         list.frame.size.width = listScroll.contentSize.width

@@ -74,7 +74,7 @@ struct SearchResult {
         if current != nil {
             actions += [
                 Self(destination: .explorer, title: explorer ? "Ocultar arquivos" : "Mostrar arquivos", symbol: "folder", shortcut: "⌘B", keywords: "explorador"),
-                Self(destination: .localhost, title: localhost ? "Fechar localhost" : "Abrir localhost", symbol: "globe", shortcut: "⌘L", keywords: "servidor"),
+                Self(destination: .localhost, title: localhost ? "Fechar navegador" : "Abrir navegador", symbol: "globe", shortcut: "⌘L", keywords: "servidor localhost site web"),
                 Self(destination: .canvas, title: canvas ? "Expandir sessão" : "Voltar ao canvas", symbol: "rectangle.3.group", shortcut: "⌘E", keywords: "workflow"),
                 Self(destination: .finder, title: "Mostrar projeto no Finder", symbol: "arrow.up.forward.app", shortcut: "⇧⌘R")
             ]

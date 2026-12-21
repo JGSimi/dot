@@ -168,6 +168,7 @@ final class SessionBridgeTests: XCTestCase {
             source.bridge.receive = { request in
                 switch request.action {
                 case .peers: return .init(text: Links.peersText(for: source, in: [link]))
+                case .preview: return .init(text: request.message)
                 case .screen: return .failure("sem tela")
                 case .send:
                     if case .failure(let f) = Links.enqueue(request.message, to: request.to, from: source, in: [link]) { return .failure(f.text) }
@@ -189,6 +190,7 @@ final class SessionBridgeTests: XCTestCase {
                 {"jsonrpc":"2.0","method":"notifications/initialized"}
                 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
                 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dot_peers","arguments":{}}}
+                {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"dot_preview","arguments":{"url":"demo.html"}}}
                 {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"dot_send","arguments":{"to":"\(handle)","message":"olá"}}}
 
                 """
@@ -199,7 +201,8 @@ final class SessionBridgeTests: XCTestCase {
                 return data
             }.value
             let messages = data.split(separator: 10)
-            XCTAssertEqual(messages.count, 4)
+            XCTAssertEqual(messages.count, 5)
+            XCTAssertTrue(String(decoding: messages[3], as: UTF8.self).contains("demo.html"))
             let peers = try JSONSerialization.jsonObject(with: messages[2]) as? DotMCP.Object
             let peersText = ((peers?["result"] as? DotMCP.Object)?["content"] as? [DotMCP.Object])?.first?["text"] as? String
             XCTAssertTrue(peersText?.contains("- \(handle) · ") == true, peersText ?? "")

@@ -1493,6 +1493,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// Pedido de uma sessão pela ponte (servidor MCP ou comando local). O remetente vem da porta.
     private func relay(_ request: SessionBridge.Request, from sender: Session) -> SessionBridge.Reply {
         switch request.action {
+        case .preview:
+            guard !sender.exited, let owner = dots.first(where: { $0.sessions.contains(sender) }) else {
+                return .failure(LinkFailure.senderClosed.text)
+            }
+            guard let url = BrowserTarget.preview(request.message, in: owner.directory) else {
+                return .failure("Use HTTP(S), localhost:porta ou um arquivo HTML, SVG, PDF ou imagem dentro do projeto.")
+            }
+            if isBrain { exitBrain() }
+            if let canvas = workflow?.canvas {
+                canvas.openPage(url, near: owner, focus: sender === currentSession)
+                return .init(text: "Visualização aberta no canvas junto ao projeto " + owner.name + ".")
+            }
+            guard sender === currentSession else {
+                return .failure("Outra sessão está expandida. Volte ao canvas ou selecione esta sessão para abrir a página.")
+            }
+            if !localhostOpen { openLocalhost() }
+            localhost.open(url)
+            return .init(text: "Visualização aberta no painel do navegador.")
         case .peers:
             guard !sender.exited else { return .failure(LinkFailure.senderClosed.text) }
             return .init(text: Links.peersText(for: sender, in: connections))

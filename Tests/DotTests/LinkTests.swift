@@ -171,10 +171,10 @@ final class LinkTests: XCTestCase {
         let pre = try XCTUnwrap(hooks["PreToolUse"] as? [[String: Any]])
         XCTAssertEqual(pre.first?["matcher"] as? String, "SendMessage")
         XCTAssertTrue(commands("PreToolUse").contains { $0.hasSuffix(" guard") })
-        XCTAssertEqual(DotMCP.tools.compactMap { $0["name"] as? String }, ["dot_send", "dot_peers", "dot_screen"])
+        XCTAssertEqual(DotMCP.tools.compactMap { $0["name"] as? String }, ["dot_send", "dot_peers", "dot_screen", "dot_preview"])
     }
 
-    func testMCPExposesThreeToolsAndInstructions() throws {
+    func testMCPExposesFourToolsAndInstructions() throws {
         let initReply = DotMCP.respond(["method": "initialize", "id": 0, "params": ["protocolVersion": "2025-06-18"]]) { _ in
             XCTFail(); return .failure("")
         }
@@ -182,7 +182,7 @@ final class LinkTests: XCTestCase {
         XCTAssertTrue((result["instructions"] as? String)?.contains("não SendMessage") == true)
         let list = DotMCP.respond(["method": "tools/list", "id": 1]) { _ in .failure("") }
         let tools = try XCTUnwrap((list?["result"] as? DotMCP.Object)?["tools"] as? [DotMCP.Object])
-        XCTAssertEqual(tools.count, 3)
+        XCTAssertEqual(tools.count, 4)
 
         var seen: [SessionBridge.Request] = []
         func call(_ name: String, _ args: DotMCP.Object) -> DotMCP.Object? {
@@ -193,10 +193,12 @@ final class LinkTests: XCTestCase {
         XCTAssertNotNil(call("dot_peers", [:])?["result"])
         XCTAssertNotNil(call("dot_screen", ["to": "app-2", "lines": 60])?["result"])
         XCTAssertNotNil(call("dot_screen", [:])?["error"])
+        XCTAssertNotNil(call("dot_preview", ["url": "demo.html"])?["result"])
+        XCTAssertNotNil(call("dot_preview", ["url": " "])?["error"])
         XCTAssertNotNil(call("dot_apagar", ["to": "x"])?["error"])
         XCTAssertNotNil(call("dot_send", ["to": "app-2", "message": "oi"])?["result"])
         XCTAssertEqual(seen, [.init(action: .peers), .init(action: .screen, to: "app-2", lines: 60),
-                              .init(action: .send, to: "app-2", message: "oi")])
+                              .init(action: .preview, message: "demo.html"), .init(action: .send, to: "app-2", message: "oi")])
     }
 
     func testOldClientsStillSend() throws {

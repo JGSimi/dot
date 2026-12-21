@@ -151,7 +151,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   entra com esmaecimento curto. Atalho para sessão/dot inexistente toca o som de erro.
 - Atalhos (modelo de abas do navegador / espaços do Arc): `⌘T` nova sessão, `⌘W` fecha a sessão,
   `⌘1…9` vai para a sessão, `⇧⌘[ / ⇧⌘]` sessão anterior/próxima; `⌥⌘T` sessão sem projeto (`⌥⇧⌘T` com Codex); `⌘N` (ou `⌘O`) abrir projeto, `⇧⌘N` criar projeto, `⌃1…9` vai para o
-  dot, `⇧⌘W` fecha o dot; `⌘B` arquivos, `⌘L` localhost, `⌥⌘W` fecha o arquivo. Segurar `⌘` ou `⌃` mostra os nomes e
+  dot, `⇧⌘W` fecha o dot; `⌘B` arquivos, `⌘L` navegador, `⌥⌘W` fecha o arquivo. Segurar `⌘` ou `⌃` mostra os nomes e
   atalhos dos dots. ⌘1…9 e ⌃1…9 são tratados por código de tecla no monitor da janela.
 - **Modo workflow** (`WorkflowView.swift`), a vista padrão: o app abre no canvas. O botão de expandir no cabeçalho
   do cartão (ou `⌘E`) deixa a sessão na janela toda, com a barra de sessões; o botão do canto direito da barra
@@ -161,7 +161,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   duplo de dois dedos aproxima a sessão ou enquadra tudo, arrastar o fundo move, clique duplo no fundo enquadra.
   Cada dot é uma área com nome, contagem e "Nova sessão"; cada sessão é um cartão com o terminal funcionando.
   Arrastar o cabeçalho move na grade, com guias amarelas de alinhamento; a alça no canto redimensiona na grade;
-  clique duplo no cabeçalho aproxima. "Organizar" refaz o arranjo; "Ver tudo" enquadra; zoom − % + embaixo.
+  clique duplo no cabeçalho aproxima. "Organizar" distribui grupos inteiros em linhas conforme a janela e os cartões abertos; "Ver tudo" enquadra; zoom − % + embaixo.
   Os terminais são os mesmos objetos: entram nos cartões ao abrir o modo e voltam ao sair. No cartão, a camada do
   terminal desenha na escala da tela × zoom (`DotTerminalView.canvasZoom`, até 1,5×), aplicada 0,12 s depois que o
   zoom para: texto nítido ao afastar (sem isso a GPU encolhe o bitmap de tamanho cheio e embaça) e desenho mais leve.
@@ -172,8 +172,8 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   "Aguardando…" enquanto há mensagem na fila). Clicar abre a conversa (quem mandou, hora, texto e como chegou:
   no prompt, durante o trabalho, na fila, não entregue) com "Desconectar sessões"; clique direito dá o menu.
   - **Um canal só, pelo Dot.** Toda sessão nasce com o servidor MCP `dot` (o próprio executável com `--dot-mcp
-    <porta>`), com três ferramentas: `dot_send` (manda), `dot_peers` (conexões, estado, tarefa e fila de cada uma) e
-    `dot_screen` (a tela e o histórico recente de uma conectada, sob pedido). Claude com Claude também usa `dot_send`,
+    <porta>`), com quatro ferramentas: `dot_send` (manda), `dot_peers` (conexões, estado, tarefa e fila de cada uma) e
+    `dot_screen` (a tela e o histórico recente de uma conectada, sob pedido) e `dot_preview` (abre uma página ou artefato para o usuário, sem exigir conexão). Claude com Claude também usa `dot_send`,
     não `SendMessage`: assim o Dot confere a ligação a cada envio (o remetente vem da porta, nunca do texto),
     desconectar corta de verdade e tudo fica no histórico. O hook `guard` (`PreToolUse` de `SendMessage`) recusa
     `SendMessage` para um nome de `<estado>/sessoes.lista` (as sessões desta instância), apontando o `dot_send`;
@@ -212,17 +212,18 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   ligação; `inbox` entrega a caixa de entrada das conexões. Nenhum hook avisa Esc: o Dot trata a tecla (monitor do `KeyRemapper`): Esc em trabalhando ou vermelho =
   parada; Enter no vermelho = trabalhando. "Pronta" vira "parada" quando o usuário foca a sessão ou aperta uma tecla
   nela. Sessão fechada apaga o arquivo; pastas de instâncias que já fecharam são apagadas ao abrir.
-- **Localhost** (`LocalhostView.swift`, `⌘L` ou botão do globo acima do brain): painel à direita (no lugar da
+- **Navegador** (`LocalhostView.swift`, `⌘L` ou botão do globo acima do brain): painel à direita (no lugar da
   pré-visualização) que lista os servidores locais ativos (`lsof` das portas em escuta do usuário + um GET para só
   ficar quem responde uma página HTML sem erro, um por processo e um por página; a pasta do processo diz de qual
   projeto é; a lista é agrupada por projeto, com o dot atual primeiro). Quem não abriu página é perguntado de novo, de 2 s até
   60 s (`Probe`): servidor que nasce com 404 aparece quando a página fica pronta. Abrir o painel ou o botão de atualizar pergunta
   a todos na hora. Servidor aberto há um dia ou mais mostra "aberto há N dias"; o `×` da linha encerra (confirma antes e leva junto
   os processos que ele abriu). Clicar abre a página
-  num `WKWebView` ali mesmo; só endereços locais abrem, o resto vai para o navegador padrão. Vazio oferece
+  num `WKWebView` ali mesmo; a barra de endereço também abre sites HTTP(S), com HTTPS por padrão.
+  `BrowserTarget` valida a navegação e os artefatos de `dot_preview` (HTML independente, SVG, PDF ou imagem
+  no projeto, ou em `~/.dot/artifacts` no Global). O WebKit só recebe acesso de leitura ao arquivo indicado. Vazio oferece
   "Pedir ao Claude para rodar o projeto" (aviso na fila da sessão atual). Largura salva.
-- **Páginas no canvas** (`WebCard.swift`): no workflow, "Abrir localhost" aparece no alto só quando há servidor
-  rodando; abre a página como cartão (mover, redimensionar, foco igual às sessões) ao lado da área do dot do projeto.
+- **Páginas no canvas** (`WebCard.swift`): no workflow, "Abrir página" oferece digitar um endereço ou escolher um servidor local e abre a página como cartão (mover, redimensionar, foco igual às sessões) ao lado da área do dot do projeto.
   Servidor que para mostra aviso e a página recarrega sozinha quando ele volta. As páginas ficam vivas ao sair e
   voltar ao workflow (`WebPage.open`), não entre lançamentos.
 - **Brain** (`Brain.swift`, `BrainView.swift`, `⌘J` ou botão do cérebro acima dos arquivos): memória compartilhada

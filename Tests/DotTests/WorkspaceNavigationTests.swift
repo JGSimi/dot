@@ -6,11 +6,11 @@ final class WorkspaceNavigationTests: XCTestCase {
     func testLayoutAdaptsToWindowWithoutSplittingProjects() {
         let wide = NSSize(width: 1394, height: 860)
         let tall = NSSize(width: 500, height: 980)
-        XCTAssertEqual(CanvasArrangement.rows(counts: [4], viewport: wide), 2)
-        XCTAssertEqual(CanvasArrangement.rows(counts: [2], viewport: wide), 1)
-        XCTAssertEqual(CanvasArrangement.rows(counts: [2], viewport: tall), 2)
+        XCTAssertEqual(CanvasArrangement.layout(counts: [4], viewport: wide).rows, 2)
+        XCTAssertEqual(CanvasArrangement.layout(counts: [2], viewport: wide).rows, 1)
+        XCTAssertEqual(CanvasArrangement.layout(counts: [2], viewport: tall).rows, 2)
         for counts in [[1], [4], [5, 1], [7, 2, 3]] {
-            let groups = CanvasArrangement.frames(counts: counts, viewport: wide)
+            let groups = CanvasArrangement.layout(counts: counts, viewport: wide).groups
             XCTAssertEqual(groups.map(\.count), counts)
             let frames = groups.flatMap { $0 }
             for (index, frame) in frames.enumerated() {
@@ -18,10 +18,29 @@ final class WorkspaceNavigationTests: XCTestCase {
                 XCTAssertEqual(frame.origin.y, CanvasStyle.snap(frame.origin.y))
                 XCTAssertFalse(frames.dropFirst(index + 1).contains { $0.intersects(frame) })
             }
-            for (left, right) in zip(groups, groups.dropFirst()) {
-                XCTAssertLessThan(left.map(\.maxX).max()!, right.map(\.minX).min()!)
+            let areas = groups.map { group in group.reduce(NSRect.null) { $0.union($1) }.insetBy(dx: -20, dy: -56) }
+            for (i, area) in areas.enumerated() {
+                XCTAssertFalse(areas.dropFirst(i + 1).contains { area.intersects($0) })
             }
         }
+        let pages = Array(repeating: NSRect(x: 0, y: 0, width: 768, height: 576), count: 2)
+        let plan = CanvasArrangement.layout(counts: [1, 1, 1, 1], viewport: wide, pages: pages)
+        let cards = plan.groups.flatMap { $0 } + plan.items
+        XCTAssertGreaterThan(Set(cards.map(\.minY)).count, 1)
+        XCTAssertEqual(plan.items.map(\.size), pages.map(\.size))
+        for (i, card) in cards.enumerated() {
+            XCTAssertFalse(cards.dropFirst(i + 1).contains { card.intersects($0) })
+        }
+    }
+
+    func testNewSessionAvoidsOtherProjectAndPreview() {
+        let first = NSRect(origin: NSPoint(x: 4800, y: 4800), size: CanvasStyle.cardSize)
+        let right = first.offsetBy(dx: first.width + 144, dy: 0)
+        let below = first.offsetBy(dx: 0, dy: first.height + 96)
+        let added = CanvasArrangement.insert(right, grid: [first, right], siblings: [first], obstacles: [right, below])
+        XCTAssertFalse(first.intersects(added))
+        XCTAssertFalse(first.union(added).intersects(right))
+        XCTAssertFalse(first.union(added).intersects(below))
     }
 
     @MainActor func testSearchRanksRequestsAndMatchesTaskProjectToolAndState() {

@@ -71,7 +71,7 @@ final class WorkflowView: NSView {
     private var feedback = CanvasFeedback()
     private var pinching = false
     private var panButton: Int?
-    private let localhostButton = TextButton(symbol: "globe", title: "Abrir localhost")
+    private let localhostButton = TextButton(symbol: "globe", title: "Abrir página")
     private var servers: [LocalServer] = []
     private var serverTimer: Timer?
 
@@ -125,7 +125,6 @@ final class WorkflowView: NSView {
         fitButton.action = { [weak self] in self?.fitAll(animated: true) }
         fitButton.toolTip = "Enquadrar todos os cartões (0 no canvas)"
         localhostButton.action = { [weak self] in self?.showServersMenu() }
-        localhostButton.isHidden = true
         for b in [localhostButton, arrangeButton, fitButton] { actions.addSubview(b) }
         more.action = { [weak self] in self?.showMore() }
         actions.addSubview(more)
@@ -158,9 +157,9 @@ final class WorkflowView: NSView {
         let available = bounds.width - (pending.isHidden ? 28 : pending.frame.maxX + 24)
         let buttons = [localhostButton, arrangeButton, fitButton]
         buttons.forEach { $0.sizeToFit() }
-        let compact = buttons.filter { $0 !== localhostButton || !servers.isEmpty }
+        let compact = buttons
             .reduce(CGFloat(8)) { $0 + $1.frame.width + 2 } > available
-        localhostButton.isHidden = servers.isEmpty || compact
+        localhostButton.isHidden = compact
         arrangeButton.isHidden = compact
         fitButton.isHidden = compact && available < fitButton.frame.width + 40
         more.isHidden = !compact
@@ -190,7 +189,7 @@ final class WorkflowView: NSView {
         let menu = NSMenu()
         if fitButton.isHidden { menu.addItem(ClosureMenuItem("Ver tudo") { [weak self] in self?.fitAll(animated: true) }) }
         menu.addItem(ClosureMenuItem("Organizar cartões") { [weak self] in self?.arrange(animated: true) })
-        if !servers.isEmpty { menu.addItem(ClosureMenuItem("Abrir localhost") { [weak self] in self?.showServersMenu() }) }
+        menu.addItem(ClosureMenuItem("Abrir página") { [weak self] in self?.showServersMenu() })
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY), in: more)
     }
 
@@ -414,37 +413,18 @@ final class WorkflowView: NSView {
     func arrange(animated: Bool, onlyNew: Bool = false) {
         guard let host else { return }
         let dots = host.dots, pages = CanvasItem.open.map(\.frame)
-        let targets = CanvasArrangement.frames(counts: dots.map { $0.sessions.count }, viewport: bounds.size, pages: pages)
-        let existing = dots.flatMap(\.sessions).compactMap(\.canvasFrame)
-        var occupied = onlyNew ? existing + pages : []
-        let gap = CanvasStyle.grid * 4
-        for (dot, frames) in zip(dots, targets) {
+        let plan = CanvasArrangement.layout(counts: dots.map { $0.sessions.count }, viewport: bounds.size, pages: pages)
+        for (dot, frames) in zip(dots, plan.groups) {
+            let others = onlyNew ? dots.filter { $0 !== dot }.compactMap(canvas.groupRect) + pages : []
             for (session, frame) in zip(dot.sessions, frames) {
                 if onlyNew && session.canvasFrame != nil { continue }
-                var target = frame
-                if onlyNew {
-                    let siblings = dot.sessions.compactMap(\.canvasFrame)
-                    if let first = siblings.first {
-                        // Aproveita uma vaga da grade antes de prolongar o grupo.
-                        let candidates = frames.map { $0.offsetBy(dx: first.minX - frames[0].minX, dy: first.minY - frames[0].minY) }
-                        let free = candidates.first { candidate in
-                            !occupied.contains { $0.insetBy(dx: -gap / 2, dy: -gap / 2).intersects(candidate) }
-                        }
-                        target.origin = free?.origin ?? NSPoint(x: first.minX, y: CanvasStyle.snap(siblings.map(\.maxY).max()! + gap))
-                    } else if let right = occupied.map(\.maxX).max() {
-                        target.origin.x = CanvasStyle.snap(right + 6 * CanvasStyle.grid)
-                    }
-                    while let collision = occupied.first(where: { $0.insetBy(dx: -gap / 2, dy: -gap / 2).intersects(target) }) {
-                        target.origin.y = CanvasStyle.snap(collision.maxY + gap)
-                    }
-                    occupied.append(target)
-                }
-                session.canvasFrame = target
+                session.canvasFrame = onlyNew
+                    ? CanvasArrangement.insert(frame, grid: frames, siblings: dot.sessions.compactMap(\.canvasFrame), obstacles: others)
+                    : frame
             }
         }
-        let all = targets.flatMap { $0 }
-        if !onlyNew, let right = all.map(\.maxX).max(), let bottom = all.map(\.maxY).max() {
-            canvas.arrangeItems(x: right + 6 * CanvasStyle.grid, bottom: bottom)
+        if !onlyNew {
+            for (item, frame) in zip(CanvasItem.open, plan.items) { item.frame = frame }
         }
         canvas.applyFrames(animated: animated && !onlyNew && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         if animated && !onlyNew { fitAll(animated: true) }
@@ -588,20 +568,14 @@ final class WorkflowView: NSView {
 
     func detachAll() { canvas.removeAllCards() }
 
-    // MARK: Localhost no canvas (só aparece com servidor rodando)
+    // MARK: Navegador no canvas
 
     private func scanServers() {
         LocalServers.scan { [weak self] found in
             guard let self, self.window != nil else { return }
-            let visibilityChanged = self.servers.isEmpty != found.isEmpty
             self.servers = found
             let ports = Set(found.map(\.port))
-            for p in WebPage.pages { p.web.setServerRunning(p.port.map(ports.contains) ?? false) }
-            let title = found.count == 1 ? "Abrir localhost:\(found[0].port)" : "Abrir localhost"
-            if self.localhostButton.title != title || visibilityChanged {
-                self.localhostButton.title = title
-                self.needsLayout = true
-            }
+            for p in WebPage.pages { p.web.updateServers(ports) }
         }
     }
 
@@ -612,10 +586,26 @@ final class WorkflowView: NSView {
     }
 
     private func showServersMenu() {
-        if servers.count == 1 { canvas.openPage(servers[0].url, near: dot(for: servers[0])); return }
         let menu = NSMenu()
         // Projetos abertos no Dot primeiro (o dot atual no topo), depois o resto.
         let current = host?.currentSession.flatMap { s in host?.dots.first { $0.sessions.contains { $0 === s } } }
+        menu.addItem(ClosureMenuItem("Digitar endereço…") { [weak self, weak current] in
+            guard let self, let window = self.window else { return }
+            let alert = NSAlert()
+            alert.messageText = "Abrir página no canvas"
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+            field.placeholderString = "Site ou localhost:3000"
+            alert.accessoryView = field
+            alert.window.initialFirstResponder = field
+            alert.addButton(withTitle: "Abrir página")
+            alert.addButton(withTitle: "Cancelar")
+            alert.beginSheetModal(for: window) { [weak self] response in
+                guard response == .alertFirstButtonReturn else { return }
+                guard let url = BrowserTarget.parse(field.stringValue) else { NSSound.beep(); return }
+                self?.canvas.openPage(url, near: current)
+            }
+        })
+        if !servers.isEmpty { menu.addItem(.separator()) }
         func rank(_ s: LocalServer) -> Int { let d = dot(for: s); return d == nil ? 2 : (d === current ? 0 : 1) }
         var last: Int?
         for s in servers.sorted(by: { rank($0) != rank($1) ? rank($0) < rank($1) : $0.port < $1.port }) {
@@ -800,12 +790,14 @@ final class WorkflowCanvas: NSView {
 
     // MARK: Páginas e arquivos
 
-    func openPage(_ url: URL, near dot: Dot?) {
-        if let p = WebPage.pages.first(where: { $0.port == url.port }) {
-            p.web.reload(); workflow?.focus(p.card); return
+    func openPage(_ url: URL, near dot: Dot?, focus: Bool = true) {
+        if let p = WebPage.pages.first(where: { $0.web.currentURL == url }) {
+            p.web.reload()
+            if focus { workflow?.focus(p.card) }
+            return
         }
         let size = NSSize(width: CanvasStyle.grid * 32, height: CanvasStyle.grid * 24)
-        add(WebPage(url: url, frame: NSRect(origin: place(size, near: dot), size: size)), focus: true)
+        add(WebPage(url: url, frame: NSRect(origin: place(size, near: dot), size: size)), focus: focus)
     }
 
     /// `focus: false`: só põe o cartão no lugar, sem mexer na vista nem no teclado.
@@ -864,18 +856,6 @@ final class WorkflowCanvas: NSView {
         if item != nil { nothingFocused = false }
         for i in CanvasItem.open where i.card.focused || i === item { i.card.setFocused(i === item) }
         if item != nil { workflow?.reload() }
-    }
-
-    /// Organizar: páginas e arquivos em colunas depois das sessões, até a altura delas.
-    func arrangeItems(x: CGFloat, bottom: CGFloat) {
-        let gap = CanvasStyle.grid * 4, top = CanvasStyle.layoutInset
-        var x = x, y = top, width: CGFloat = 0
-        for item in CanvasItem.open {
-            if y > top, y + item.frame.height > bottom { x = CanvasStyle.snap(x + width + gap); y = top; width = 0 }
-            item.frame = NSRect(origin: NSPoint(x: x, y: y), size: item.frame.size)
-            y = CanvasStyle.snap(item.frame.maxY + gap)
-            width = max(width, item.frame.width)
-        }
     }
 
     /// Clique no fundo: nenhum cartão em foco, a rolagem passa a mover o canvas em qualquer lugar.
@@ -1012,7 +992,7 @@ final class WorkflowCanvas: NSView {
     /// Sessão, página ou arquivo cobrindo este ponto.
     func hasCard(at p: NSPoint) -> Bool { allCards.contains { $0.frame.contains(p) } }
 
-    private func groupRect(_ dot: Dot) -> NSRect? {
+    fileprivate func groupRect(_ dot: Dot) -> NSRect? {
         let frames = dot.sessions.compactMap(\.canvasFrame)
         guard var r = frames.first else { return nil }
         for f in frames.dropFirst() { r = r.union(f) }
@@ -1885,7 +1865,7 @@ final class CardHeader: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let v = super.hitTest(point)
-        return v is NSTextField ? self : v
+        return (v as? NSTextField)?.isEditable == false ? self : v
     }
 
     override func mouseDown(with event: NSEvent) {

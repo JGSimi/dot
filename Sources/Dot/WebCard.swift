@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-/// O que fica no canvas além das sessões: página de localhost ou arquivo. Vivo enquanto o app roda (sair e voltar ao canvas mantém).
+/// O que fica no canvas além das sessões: página ou arquivo. Vivo enquanto o app roda (sair e voltar ao canvas mantém).
 class CanvasItem {
     static var open: [CanvasItem] = []
     let url: URL
@@ -12,12 +12,12 @@ class CanvasItem {
     func close() -> Bool { true }
 }
 
-/// Página de localhost aberta no canvas.
+/// Página aberta no canvas.
 final class WebPage: CanvasItem {
     static var pages: [WebPage] { open.compactMap { $0 as? WebPage } }
     lazy var web = WebCard(page: self)
     override var card: CanvasCard { web }
-    var port: Int? { url.port }
+    var port: Int? { LocalServers.isLocal(web.currentURL) ? web.currentURL.port : nil }
 }
 
 /// Base dos cartões do canvas: sessão, página ou arquivo.
@@ -38,14 +38,17 @@ class CanvasCard: NSView {
     func frameDidChange() {}
 }
 
-/// Cartão com a página do servidor local.
+/// Cartão com a página do navegador.
 final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
-    let page: WebPage
+    private weak var page: WebPage?
     private let container = FlippedView()
     private let header = CardHeader()
     private let icon = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
-    private let addressLabel = NSTextField(labelWithString: "")
+    private let addressLabel = NSTextField()
+    private let previous = HeaderButton(symbol: "chevron.left", label: "Voltar uma página", dotted: false)
+    private let next = HeaderButton(symbol: "chevron.right", label: "Avançar uma página", dotted: false)
+    private var destination: URL
     private let reloadButton = HeaderButton(symbol: "arrow.clockwise", label: "Recarregar", dotted: false)
     private let externalButton = HeaderButton(symbol: "safari", label: "Abrir no navegador padrão", dotted: false)
     private let closeButton = HeaderButton(symbol: "xmark", label: "Fechar página", dotted: false)
@@ -60,6 +63,7 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
 
     init(page: WebPage) {
         self.page = page
+        destination = page.url
         let config = WKWebViewConfiguration()
         config.websiteDataStore = WebCard.dataStore
         web = WKWebView(frame: .zero, configuration: config)
@@ -89,10 +93,18 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
         titleLabel.lineBreakMode = .byTruncatingTail
         addressLabel.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         addressLabel.textColor = Theme.textSecondary
+        addressLabel.isBordered = false
+        addressLabel.drawsBackground = false
+        addressLabel.cell?.usesSingleLineMode = true
+        addressLabel.cell?.isScrollable = true
+        addressLabel.target = self
+        addressLabel.action = #selector(visitAddress)
+        previous.action = { [weak self] in self?.web.goBack() }
+        next.action = { [weak self] in self?.web.goForward() }
         reloadButton.action = { [weak self] in self?.reload() }
-        externalButton.action = { [weak self] in if let self { NSWorkspace.shared.open(self.web.url ?? self.page.url) } }
-        closeButton.action = { [weak self] in if let self { self.canvas?.closeItem(self.page) } }
-        for v in [icon, titleLabel, addressLabel, reloadButton, externalButton, closeButton] as [NSView] { header.addSubview(v) }
+        externalButton.action = { [weak self] in if let self { NSWorkspace.shared.open(self.destination) } }
+        closeButton.action = { [weak self] in if let self, let page = self.page { self.canvas?.closeItem(page) } }
+        for v in [icon, titleLabel, previous, next, addressLabel, reloadButton, externalButton, closeButton] as [NSView] { header.addSubview(v) }
 
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -114,16 +126,18 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
         resizer.card = self
         container.addSubview(resizer)
         observers = [web.observe(\.title) { [weak self] _, _ in self?.updateHeader() },
-                     web.observe(\.url) { [weak self] _, _ in self?.updateHeader() }]
+                     web.observe(\.url) { [weak self] view, _ in
+                         if let url = view.url { self?.destination = url; self?.updateHeader() }
+                     }]
         updateHeader()
-        web.load(URLRequest(url: page.url))
+        BrowserTarget.load(page.url, in: web)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func focusCard() { canvas?.focusItem(page) }
+    override func focusCard() { if let page { canvas?.focusItem(page) } }
     static let dataStore = WKWebsiteDataStore.default()
-    override func frameDidChange() { page.frame = frame }
+    override func frameDidChange() { page?.frame = frame }
     override var canScroll: Bool { !isStopped }
     /// A página recebe o evento do jeito normal; no cabeçalho, repassado.
     override func scrollContent(_ event: NSEvent) -> Bool {
@@ -141,56 +155,82 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
         if f { window?.makeFirstResponder(web) }
     }
 
-    func reload() {
-        isStopped = false
-        stopped.isHidden = true
-        if web.url == nil { web.load(URLRequest(url: page.url)) } else { web.reload() }
+    @objc private func visitAddress() {
+        guard let url = BrowserTarget.parse(addressLabel.stringValue) else {
+            NSSound.beep()
+            addressLabel.selectText(nil)
+            return
+        }
+        window?.makeFirstResponder(web)
+        visit(url)
     }
 
-    /// O servidor saiu do ar (ou voltou).
-    func setServerRunning(_ running: Bool) {
-        if !running, !isStopped { showStopped() }
-        if running, isStopped { reload() }
+    var currentURL: URL { destination }
+
+    func visit(_ url: URL) {
+        destination = url
+        isStopped = false
+        stopped.isHidden = true
+        updateHeader()
+        BrowserTarget.load(url, in: web)
+    }
+
+    func reload() {
+        if web.url != destination || destination.isFileURL { visit(destination); return }
+        isStopped = false
+        stopped.isHidden = true
+        web.reload()
+    }
+
+    /// Só acompanha servidores já vistos na lista. Uma rota válida pode ter 404 na raiz.
+    private var trackedPort: Int?
+    func updateServers(_ ports: Set<Int>) {
+        guard LocalServers.isLocal(destination), let port = destination.port else { trackedPort = nil; return }
+        if ports.contains(port) {
+            if isStopped && trackedPort != port { reload() }
+            trackedPort = port
+        } else if trackedPort == port {
+            trackedPort = nil
+            showStopped()
+        }
     }
 
     private func showStopped() {
         isStopped = true
-        stoppedText.stringValue = "localhost:\(page.port.map(String.init) ?? "") parou de responder. Quando o servidor voltar, a página recarrega sozinha."
+        stoppedText.stringValue = "Não foi possível abrir " + BrowserTarget.display(destination) + ". Verifique o endereço e tente novamente."
         stopped.isHidden = false
         needsLayout = true
     }
 
     private func updateHeader() {
-        let u = web.url ?? page.url
-        let t = web.title ?? ""
-        titleLabel.stringValue = t.isEmpty ? "localhost:\(u.port.map(String.init) ?? "")" : t
-        var addr = "localhost" + (u.port.map { ":\($0)" } ?? "")
-        if u.path.count > 1 { addr += u.path }
-        addressLabel.stringValue = t.isEmpty ? "" : addr
-        toolTip = nil
+        let title = web.title ?? ""
+        titleLabel.stringValue = title.isEmpty ? destination.host ?? destination.lastPathComponent : title
+        if addressLabel.currentEditor() == nil { addressLabel.stringValue = BrowserTarget.display(destination) }
         needsLayout = true
     }
 
-    // MARK: Navegação: só endereços locais
-
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        // Só a página principal fica no localhost; quadros embutidos (login, pagamento, mapa) carregam normalmente.
-        if LocalServers.isLocal(action.request.url) || !(action.targetFrame?.isMainFrame ?? true) { decisionHandler(.allow); return }
-        if let u = action.request.url, action.targetFrame?.isMainFrame ?? true { NSWorkspace.shared.open(u) }
-        decisionHandler(.cancel)
+        decisionHandler(BrowserTarget.policy(action, document: page?.url))
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let u = action.request.url {
-            if LocalServers.isLocal(u) { webView.load(URLRequest(url: u)) } else { NSWorkspace.shared.open(u) }
-        }
+        if BrowserTarget.isWeb(action.request.url) { webView.load(action.request) }
         return nil
     }
 
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { updateHeader() }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { updateHeader() }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        destination = webView.url ?? destination
+        isStopped = false
+        stopped.isHidden = true
+        updateHeader()
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { showStopped() }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if (error as NSError).code != NSURLErrorCancelled { showStopped() }
     }
 
@@ -206,13 +246,11 @@ final class WebCard: CanvasCard, WKNavigationDelegate, WKUIDelegate {
         closeButton.frame = NSRect(x: w - 32, y: (hh - 26) / 2, width: 26, height: 26)
         externalButton.frame = NSRect(x: w - 60, y: (hh - 26) / 2, width: 26, height: 26)
         reloadButton.frame = NSRect(x: w - 88, y: (hh - 26) / 2, width: 26, height: 26)
-        addressLabel.sizeToFit()
-        let room = reloadButton.frame.minX - 8 - 32
-        let aw = min(addressLabel.frame.width, room * 0.45)
-        addressLabel.frame = NSRect(x: reloadButton.frame.minX - 8 - aw, y: (hh - addressLabel.frame.height) / 2, width: aw, height: addressLabel.frame.height)
-        titleLabel.sizeToFit()
-        titleLabel.frame = NSRect(x: 32, y: (hh - titleLabel.frame.height) / 2,
-                                  width: max(0, (aw > 0 ? addressLabel.frame.minX - 10 : reloadButton.frame.minX - 8) - 32), height: titleLabel.frame.height)
+        let aw = max(60, (w - 180) * 0.65)
+        addressLabel.frame = NSRect(x: reloadButton.frame.minX - 6 - aw, y: 9, width: aw, height: 18)
+        next.frame = NSRect(x: addressLabel.frame.minX - 28, y: 5, width: 24, height: 26)
+        previous.frame = next.frame.offsetBy(dx: -24, dy: 0)
+        titleLabel.frame = NSRect(x: 32, y: 9, width: max(0, previous.frame.minX - 36), height: 18)
         let body = NSRect(x: 0, y: hh, width: w, height: bounds.height - hh)
         web.frame = body
         stopped.frame = body

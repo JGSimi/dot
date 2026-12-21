@@ -72,38 +72,88 @@ struct CanvasFeedback {
     }
 }
 
-/// Escolhe quantas linhas cabem por projeto para deixar as sessões o mais
-/// legíveis possível em "Ver tudo". Um projeto sempre ocupa colunas inteiras.
+/// Compara grades na escala de "Ver tudo". Cada projeto fica inteiro e na ordem da lateral.
 enum CanvasArrangement {
-    static func rows(counts: [Int], viewport: NSSize, pages: [NSRect] = []) -> Int {
+    struct Layout {
+        var rows: Int
+        var groups: [[NSRect]]
+        var items: [NSRect]
+    }
+
+    static func layout(counts: [Int], viewport: NSSize, pages: [NSRect] = []) -> Layout {
         let size = CanvasStyle.cardSize, grid = CanvasStyle.grid
-        let pageWidth = pages.map(\.width).max().map { $0 + 6 * grid } ?? 0
-        let pageHeight = pages.reduce(CGFloat.zero) { $0 + $1.height + 4 * grid } - 4 * grid
-        var best = 1, scale: CGFloat = 0
+        let stepX = size.width + 6 * grid, stepY = size.height + 4 * grid
+        let start = CanvasStyle.layoutInset
+        var best = Layout(rows: 1, groups: [], items: [])
+        var bestScale: CGFloat = -1
         for rows in 1...max(1, counts.max() ?? 0) {
-            let columns = counts.reduce(0) { $0 + ($1 + rows - 1) / rows }
-            let width = CGFloat(columns) * (size.width + 6 * grid) - 6 * grid + 2 * CanvasStyle.groupPadding
-            let height = CGFloat(rows) * (size.height + 4 * grid) - 4 * grid + CanvasStyle.groupTop + CanvasStyle.groupPadding
-            let fit = min(viewport.width / (width + pageWidth + 96),
-                          (viewport.height - 60) / (max(height, pageHeight) + 96))
-            if fit > scale { scale = fit; best = rows }
+            let widths = counts.map { CGFloat(($0 + rows - 1) / rows) * stepX }
+            let heights = counts.map { CGFloat(min(rows, $0)) * stepY }
+            let blocks = zip(widths, heights).map { NSSize(width: $0, height: $1) }
+                + pages.map { NSSize(width: $0.width + 6 * grid, height: $0.height + 4 * grid) }
+            // Testa as larguras das faixas em que pode haver uma quebra.
+            var limits: Set<CGFloat> = [blocks.map(\.width).max() ?? stepX]
+            for i in blocks.indices {
+                var sum: CGFloat = 0
+                for block in blocks[i...] { sum += block.width; limits.insert(sum) }
+            }
+            for limit in limits.sorted(by: >) {
+                var x: CGFloat = 0, y: CGFloat = 0, width: CGFloat = 0, line: CGFloat = 0
+                var origins: [NSPoint] = []
+                for block in blocks {
+                    if x > 0 && x + block.width > limit { y += line + 2 * grid; x = 0; line = 0 }
+                    origins.append(NSPoint(x: start + x, y: start + y))
+                    x += block.width
+                    width = max(width, x)
+                    line = max(line, block.height)
+                }
+                let w = max(1, width - 6 * grid + 2 * CanvasStyle.groupPadding + 96)
+                let h = max(1, y + line - 4 * grid + CanvasStyle.groupTop + CanvasStyle.groupPadding + 96)
+                let scale = min(max(1, viewport.width) / w, max(1, viewport.height - 60) / h)
+                guard scale > bestScale else { continue }
+                bestScale = scale
+                let groups = counts.indices.map { i in
+                    (0..<counts[i]).map { index in
+                        NSRect(x: origins[i].x + CGFloat(index / rows) * stepX,
+                               y: origins[i].y + CGFloat(index % rows) * stepY,
+                               width: size.width, height: size.height)
+                    }
+                }
+                let items = pages.indices.map { NSRect(origin: origins[counts.count + $0], size: pages[$0].size) }
+                best = Layout(rows: rows, groups: groups, items: items)
+            }
         }
         return best
     }
 
-    static func frames(counts: [Int], viewport: NSSize, pages: [NSRect] = []) -> [[NSRect]] {
-        let rows = rows(counts: counts, viewport: viewport, pages: pages)
-        let size = CanvasStyle.cardSize, grid = CanvasStyle.grid
-        var x = CanvasStyle.layoutInset
-        return counts.map { count in
-            let columns = (count + rows - 1) / rows
-            defer { x += CGFloat(columns) * (size.width + 6 * grid) }
-            return (0..<count).map { index in
-                NSRect(x: x + CGFloat(index / rows) * (size.width + 6 * grid),
-                       y: CanvasStyle.layoutInset + CGFloat(index % rows) * (size.height + 4 * grid),
-                       width: size.width, height: size.height)
+    /// Mantém a posição dos cartões antigos. Se a grade estiver ocupada, tenta
+    /// crescer pelos outros lados antes de atravessar a área de outro projeto.
+    static func insert(_ frame: NSRect, grid: [NSRect], siblings: [NSRect], obstacles: [NSRect]) -> NSRect {
+        let gap = 4 * CanvasStyle.grid
+        let area = siblings.reduce(NSRect.null) { $0.union($1) }
+        func free(_ r: NSRect) -> Bool {
+            let padded = r.insetBy(dx: -gap / 2, dy: -gap / 2)
+            return !siblings.contains { $0.intersects(padded) } && !obstacles.contains { $0.intersects(padded) }
+        }
+        var candidates = [frame]
+        if let first = siblings.first, let anchor = grid.first {
+            candidates = grid.map { $0.offsetBy(dx: first.minX - anchor.minX, dy: first.minY - anchor.minY) }
+            for r in siblings {
+                for (x, y) in [(r.minX, r.maxY + gap), (r.maxX + gap, r.minY),
+                               (r.minX, r.minY - frame.height - gap), (r.minX - frame.width - gap, r.minY)] {
+                    candidates.append(NSRect(origin: NSPoint(x: CanvasStyle.snap(x), y: CanvasStyle.snap(y)), size: frame.size))
+                }
             }
         }
+        if let best = candidates.first(where: { candidate in
+            guard free(candidate) else { return false }
+            let expanded = area.union(candidate)
+            return !obstacles.contains { expanded.intersects($0) && !area.intersects($0) }
+        }) { return best }
+        if let open = candidates.first(where: free) { return open }
+        var fallback = frame
+        fallback.origin.x = CanvasStyle.snap((obstacles + siblings).map(\.maxX).max() ?? frame.minX) + gap
+        return fallback
     }
 
     /// Lugar livre mais perto de `area` para um cartão novo, na grade: à direita dela se couber, senão embaixo ou adiante.

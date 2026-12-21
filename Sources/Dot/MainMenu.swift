@@ -63,7 +63,7 @@ enum MainMenu {
         add(edit, title: "Editar", to: main)
 
         let view = NSMenu(title: "Visualizar")
-        view.addItem(withTitle: "Localhost", action: #selector(MainWindowController.toggleLocalhost(_:)), keyEquivalent: "l")
+        view.addItem(withTitle: "Navegador", action: #selector(MainWindowController.toggleLocalhost(_:)), keyEquivalent: "l")
         view.addItem(withTitle: "Brain", action: #selector(MainWindowController.toggleBrain(_:)), keyEquivalent: "j")
         view.addItem(withTitle: "Alternar canvas e sessão expandida", action: #selector(MainWindowController.toggleWorkflow(_:)), keyEquivalent: "e")
         view.addItem(withTitle: "Navegar pelo canvas com o teclado", action: #selector(MainWindowController.navigateCanvas(_:)), keyEquivalent: "e")
