@@ -14,7 +14,8 @@ final class BrainView: NSView, NSSearchFieldDelegate {
     private let search = NSSearchField()
     private let createButton = TextButton(symbol: "plus", title: "Criar nota")
     private let legend = BrainLegend()
-    private var watcher: FileTree?
+    private var watcher: BrainObserver?
+    private var hasSnapshot = false
     private var editorOpen = false
     static let editorWidth: CGFloat = 440
 
@@ -67,10 +68,7 @@ final class BrainView: NSView, NSSearchFieldDelegate {
         addSubview(legend)
 
         Brain.prepare()
-        reload()
-        // Atualiza sozinho quando uma sessão grava no brain.
-        watcher = FileTree(directory: Brain.root)
-        watcher?.onChange = { [weak self] _ in self?.reload() }
+        watcher = BrainObserver(root: Brain.root) { [weak self] in self?.showSnapshot($0) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -84,7 +82,8 @@ final class BrainView: NSView, NSSearchFieldDelegate {
         editor.frame = NSRect(x: bounds.width - ew, y: 0, width: ew, height: bounds.height)
         editor.isHidden = !editorOpen
         toolbar.isHidden = fullEditor
-        legend.isHidden = fullEditor || gw < 550 || bounds.height < legend.frame.height + 88
+        legend.fit(maxHeight: bounds.height - 88)
+        legend.isHidden = fullEditor || gw < 550 || bounds.height < legend.minimumHeight + 88
 
         createButton.sizeToFit()
         let searchWidth = min(190, max(72, gw - createButton.frame.width - 114))
@@ -102,8 +101,14 @@ final class BrainView: NSView, NSSearchFieldDelegate {
     // MARK: - Dados
 
     func reload() {
-        let snap = Brain.scan()
+        watcher?.invalidate()
+        showSnapshot(Brain.scan())
+    }
+
+    private func showSnapshot(_ snap: Brain.Snapshot) {
         graph.load(snap)
+        if !hasSnapshot && editorOpen { graph.visit(graph.selectedID) }
+        hasSnapshot = true
         let notes = snap.items.filter { $0.kind == .note }.count
         let links = graph.linkCount
         legend.update(zones: graph.zones, notes: notes, links: links)
@@ -123,7 +128,7 @@ final class BrainView: NSView, NSSearchFieldDelegate {
             needsLayout = true
             layoutSubtreeIfNeeded()
         }
-        graph.visit(graph.selectedID)
+        if hasSnapshot { graph.visit(graph.selectedID) }
     }
 
     func closeEditor() {
@@ -159,16 +164,18 @@ final class BrainView: NSView, NSSearchFieldDelegate {
 
     func createFolder(in parent: URL?) {
         guard let name = askName(title: "Criar pasta", button: "Criar pasta", initial: "") else { return }
-        let url = Brain.freeURL(in: parent ?? Brain.root, base: Brain.fileName(name), ext: nil)
+        // No disco, sem acentos (os links [[estrela/nota]] das sessões dependem disso); na tela, o nome como foi digitado.
+        let url = Brain.freeURL(in: parent ?? Brain.root, base: Brain.slug(name), ext: nil)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        if parent == nil { Brain.setTitle(name, for: url.lastPathComponent) }
         reload()
     }
 
+    /// Troca só o nome mostrado: a pasta fica onde está e nenhuma ligação quebra.
     func renameFolder(_ url: URL) {
-        guard let name = askName(title: "Renomear pasta", button: "Renomear pasta", initial: url.lastPathComponent) else { return }
-        let target = url.deletingLastPathComponent().appendingPathComponent(Brain.fileName(name), isDirectory: true)
-        guard target != url, !FileManager.default.fileExists(atPath: target.path) else { return }
-        try? FileManager.default.moveItem(at: url, to: target)
+        let folder = url.lastPathComponent
+        guard let name = askName(title: "Renomear pasta", button: "Renomear pasta", initial: Brain.displayName(folder)) else { return }
+        Brain.setTitle(name, for: folder)
         reload()
     }
 
@@ -246,42 +253,84 @@ private extension NSBezierPath {
 final class BrainLegend: NSVisualEffectView {
     var onZone: ((BrainGraphView.Zone) -> Void)?
     private var rows: [NSView] = []
+    /// As estrelas rolam dentro da legenda: o universo pode ter dezenas delas.
+    private let zonesScroll = NSScrollView()
+    private let zonesList = FlippedView()
+    private var tail: [(NSView, CGFloat)] = []  // o que vem depois das estrelas, com a altura de cada linha
+    private var zoneCount = 0
+    private var maxHeight: CGFloat = .greatestFiniteMagnitude
+    static let rowHeight: CGFloat = 24, width: CGFloat = 214
     override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        zonesScroll.drawsBackground = false
+        zonesScroll.hasVerticalScroller = true
+        zonesScroll.autohidesScrollers = true
+        zonesScroll.scrollerStyle = .overlay
+        zonesScroll.verticalScrollElasticity = .none
+        zonesScroll.documentView = zonesList
+        addSubview(zonesScroll)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Menor altura útil: o título, três estrelas e o resto.
+    var minimumHeight: CGFloat { height(zonesShown: min(CGFloat(zoneCount), 3)) }
 
     func update(zones: [BrainGraphView.Zone], notes: Int, links: Int) {
         rows.forEach { $0.removeFromSuperview() }
-        rows = []
-        var y: CGFloat = 12
+        rows = []; tail = []
+        zonesList.subviews.forEach { $0.removeFromSuperview() }
         func label(_ s: String, size: CGFloat = 12, alpha: CGFloat = 0.85, weight: NSFont.Weight = .regular) -> NSTextField {
             let l = NSTextField(labelWithString: s)
             l.font = NSFont.systemFont(ofSize: size, weight: weight)
             l.textColor = NSColor(white: 1, alpha: alpha)
             return l
         }
-        let head = label("Pastas", size: 11, alpha: 0.45, weight: .medium)
-        head.frame.origin = NSPoint(x: 14, y: y); head.sizeToFit(); addSubview(head); rows.append(head)
-        y += 20
-        for z in zones {
+        let head = label(zones.count > 12 ? "Pastas · \(zones.count)" : "Pastas", size: 11, alpha: 0.45, weight: .medium)
+        head.frame.origin = NSPoint(x: 14, y: 12); head.sizeToFit(); addSubview(head); rows.append(head)
+        for (k, z) in zones.enumerated() {
             let row = LegendRow(color: z.color, title: z.name, detail: z.count == 0 ? "vazia" : "\(z.count)")
             row.action = { [weak self] in self?.onZone?(z) }
-            row.frame = NSRect(x: 6, y: y, width: 200, height: 24)
-            addSubview(row); rows.append(row)
-            y += 24
+            row.frame = NSRect(x: 6, y: CGFloat(k) * Self.rowHeight, width: 200, height: Self.rowHeight)
+            zonesList.addSubview(row)
         }
-        y += 10
+        zoneCount = zones.count
+        zonesList.frame = NSRect(x: 0, y: 0, width: Self.width - 6, height: CGFloat(zones.count) * Self.rowHeight)
         let key1 = KeyRow(kind: .dot, text: "Nota · maior = mais ligações")
-        key1.frame = NSRect(x: 14, y: y, width: 200, height: 18); addSubview(key1); rows.append(key1)
-        y += 20
+        key1.frame.size = NSSize(width: 200, height: 18); tail.append((key1, 20))
         let key2 = KeyRow(kind: .line, text: "Ligação [[nome]] entre notas")
-        key2.frame = NSRect(x: 14, y: y, width: 200, height: 18); addSubview(key2); rows.append(key2)
-        y += 20
+        key2.frame.size = NSSize(width: 200, height: 18); tail.append((key2, 20))
         let gestures = label("Arraste para girar, pinça para voar", size: 11, alpha: 0.62)
-        gestures.frame.origin = NSPoint(x: 14, y: y); gestures.sizeToFit(); addSubview(gestures); rows.append(gestures)
-        y += 24
+        gestures.sizeToFit(); tail.append((gestures, 24))
         let total = label("\(notes) \(notes == 1 ? "nota" : "notas") · \(links) \(links == 1 ? "ligação" : "ligações")", size: 11, alpha: 0.4)
-        total.frame.origin = NSPoint(x: 14, y: y); total.sizeToFit(); addSubview(total); rows.append(total)
-        y += 26
-        frame.size = NSSize(width: 214, height: y)
+        total.sizeToFit(); tail.append((total, 26))
+        for (v, _) in tail { addSubview(v); rows.append(v) }
+        arrange()
+    }
+
+    /// Cabe em `height`: as estrelas que sobram rolam.
+    func fit(maxHeight height: CGFloat) {
+        guard height != maxHeight else { return }
+        maxHeight = height
+        arrange()
+    }
+
+    private func height(zonesShown: CGFloat) -> CGFloat { 32 + zonesShown * Self.rowHeight + 10 + tail.reduce(0) { $0 + $1.1 } }
+
+    private func arrange() {
+        let fixed = height(zonesShown: 0)
+        let shown = max(min(CGFloat(zoneCount), 3), min(CGFloat(zoneCount), floor((maxHeight - fixed) / Self.rowHeight)))
+        // Meia linha à mostra avisa que a lista continua.
+        let zonesHeight = shown < CGFloat(zoneCount) ? max(0, shown - 0.5) * Self.rowHeight : shown * Self.rowHeight
+        zonesScroll.frame = NSRect(x: 0, y: 32, width: Self.width, height: zonesHeight)
+        var y = 32 + zonesHeight + 10
+        for (v, h) in tail {
+            v.frame.origin = NSPoint(x: 14, y: y)
+            y += h
+        }
+        frame.size = NSSize(width: Self.width, height: y)
     }
 
     final class LegendRow: HoverView {
@@ -528,12 +577,31 @@ final class BrainEditor: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         guard dirty, let u = url else { return }
         let s = text.string
         do {
-            try s.write(to: u, atomically: true, encoding: .utf8)
-            lastSaved = s
+            lastSaved = try Brain.saveEdit(s, replacing: lastSaved, at: u)
+            if lastSaved != s {
+                let selection = text.selectedRange()
+                text.string = lastSaved
+                restyle()
+                text.setSelectedRange(selection)
+            }
             dirty = false
             status.stringValue = "Salvo"
         } catch {
-            status.stringValue = "Não deu para salvar"
+            // Outra edição substituiu a nota ou uma sessão ainda detém o bloqueio.
+            // Guarde o rascunho mesmo se o usuário estiver fechando o editor.
+            let copy = Brain.freeURL(in: u.deletingLastPathComponent(),
+                                     base: u.deletingPathExtension().lastPathComponent + "-conflito", ext: "md")
+            do {
+                try Data(s.utf8).write(to: copy, options: .withoutOverwriting)
+                url = copy
+                lastSaved = s
+                dirty = false
+                titleField.stringValue = copy.deletingPathExtension().lastPathComponent
+                status.stringValue = "Cópia salva em outra nota"
+                brain?.graph.selectedID = brain?.graph.id(of: copy)
+            } catch {
+                status.stringValue = "Não deu para salvar"
+            }
         }
         needsLayout = true
     }
@@ -578,6 +646,7 @@ final class BrainEditor: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         let name = Brain.fileName(titleField.stringValue)
         guard name != u.deletingPathExtension().lastPathComponent else { return }
         flush()
+        guard url == u, !dirty else { return }
         let target = u.deletingLastPathComponent().appendingPathComponent(name + ".md")
         if FileManager.default.fileExists(atPath: target.path) {
             status.stringValue = "Já existe uma nota com esse nome"

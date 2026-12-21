@@ -14,6 +14,7 @@ struct BrainGalaxy {
         /// Corpo da estrela, e o sistema inteiro (até a última órbita).
         var radius = 0.0, reach = 0.0
         var count = 0
+        var lastRing = 0
         /// Plano das órbitas.
         var east = Vec(1, 0, 0), north = Vec(0, 0, 1)
     }
@@ -95,9 +96,10 @@ struct BrainGalaxy {
     func orbitRadius(star: Int, ring: Int) -> Double { stars[star].radius + 31 + Double(ring) * 27 }
 
     private mutating func arrange(_ lastSlot: [Int?]) {
+        for planet in planets { stars[planet.star].count += 1 }
         for i in stars.indices {
-            let count = planets.filter { $0.star == i }.count, h = Self.seed(stars[i].id + "/plano")
-            stars[i].count = count
+            let count = stars[i].count, h = Self.seed(stars[i].id + "/plano")
+            stars[i].lastRing = Self.orbit(lastSlot[i] ?? 0).ring
             stars[i].radius = count == 0 ? 13 : 15 + min(9, 2.4 * Double(count).squareRoot())
             stars[i].reach = lastSlot[i].map { orbitRadius(star: i, ring: Self.orbit($0).ring) + 13 } ?? stars[i].radius + 16
             // Cada sistema com a sua inclinação.
@@ -106,19 +108,35 @@ struct BrainGalaxy {
             stars[i].east = normalize(cross(up, Vec(0, 0, 1)))
             stars[i].north = cross(stars[i].east, up)
         }
-        // As pastas em volta do miolo, cada uma com espaço para o seu sistema.
+        // As pastas em volta do miolo, cada uma com espaço para o seu sistema. Com poucas, um anel; com muitas, anéis
+        // concêntricos: cada um leva as que cabem nele, e o universo cresce para fora sem esvaziar o meio.
         let core = stars.firstIndex { $0.id.isEmpty }, around = stars.indices.filter { $0 != core }
-        let gap = 34.0, total = around.reduce(0) { $0 + stars[$1].reach * 2 + gap }
-        let widest = around.map { stars[$0].reach }.max() ?? 60
-        let ring = max(total / (2 * .pi), (core.map { stars[$0].reach } ?? 30) + widest + gap)
-        var angle = -0.9
-        for (k, i) in around.enumerated() {
-            let span = (stars[i].reach * 2 + gap) / total * 2 * .pi, a = angle + span / 2
-            let lift = (k % 2 == 0 ? 1.0 : -1) * ring * (0.1 + 0.12 * DotSky.hash(Self.seed(stars[i].id), 3))
-            stars[i].center = around.count == 1 && core == nil ? .zero : Vec(cos(a) * ring, lift, sin(a) * ring)
-            angle += span
+        let gap = 34.0, widest = around.map { stars[$0].reach }.max() ?? 60
+        let first = (core.map { stars[$0].reach } ?? 30) + widest + gap
+        var rings: [[Int]] = [], left = around[...]
+        while !left.isEmpty {
+            let floor = first + Double(rings.count) * (widest * 2 + gap * 1.5)
+            var ring: [Int] = [], used = 0.0
+            // Folga de 15% na volta: nos anéis cheios, a corda entre vizinhas fica perto do arco.
+            while let i = left.first, ring.isEmpty || used + stars[i].reach * 2 + gap <= 2 * .pi * floor * 0.85 {
+                used += stars[i].reach * 2 + gap; ring.append(i); left.removeFirst()
+            }
+            rings.append(ring)
         }
-        radius = around.isEmpty ? 200 : ring + widest
+        var outer = first
+        for (r, ring) in rings.enumerated() {
+            let total = ring.reduce(0) { $0 + stars[$1].reach * 2 + gap }
+            let at = max(total / (2 * .pi), first + Double(r) * (widest * 2 + gap * 1.5), r == 0 ? 0 : outer + widest * 2 + gap * 1.5)
+            var angle = -0.9 + Double(r) * 0.7
+            for (k, i) in ring.enumerated() {
+                let span = (stars[i].reach * 2 + gap) / total * 2 * .pi, a = angle + span / 2
+                let lift = (k % 2 == 0 ? 1.0 : -1) * first * (0.1 + 0.12 * DotSky.hash(Self.seed(stars[i].id), 3))
+                stars[i].center = around.count == 1 && core == nil ? .zero : Vec(cos(a) * at, lift, sin(a) * at)
+                angle += span
+            }
+            outer = at
+        }
+        radius = around.isEmpty ? 200 : outer + widest
     }
 
     /// Nota em órbita no instante `t`. As de dentro andam mais depressa.
@@ -264,14 +282,24 @@ final class GalaxyFrame {
             levels = Array(repeating: 0, count: n); colors = Array(repeating: .zero, count: n)
             depth = Array(repeating: .infinity, count: n); dust = Array(repeating: .zero, count: n); light = Array(repeating: 0, count: n)
         } else {
-            for i in 0..<n { depth[i] = .infinity; dust[i] = .zero; light[i] = 0 }
+            // Um acesso exclusivo por vetor, em vez de três por célula.
+            depth.withUnsafeMutableBufferPointer { $0.update(repeating: .infinity) }
+            dust.withUnsafeMutableBufferPointer { $0.update(repeating: .zero) }
+            light.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
         }
         bodies.removeAll(keepingCapacity: true)
         sky(lens, t)
-        for p in g.grains { grain(p, lens) }
+        dust.withUnsafeMutableBufferPointer { cells in
+            for p in g.grains {
+                guard let s = lens.project(p.at), let c = index(s.x, s.y) else { continue }
+                let w = p.light * Float(min(0.5, 230 / s.z) * min(1, (s.z - GalaxyLens.near) / 60))
+                cells[c] += SIMD4(p.color * w, w)
+            }
+        }
         let spots = g.planets.indices.map { g.position($0, at: orbit ?? t) }
         // De trás para a frente: a folga escura de cada corpo apaga o que ficou atrás.
-        let far = { (at: Vec) in dot(at - lens.camera.target, lens.camera.forward) }
+        let forward = lens.camera.forward
+        let far = { (at: Vec) in dot(at - lens.camera.target, forward) }
         let order = g.stars.indices.map { (Body.Kind.star($0), far(g.stars[$0].center)) } + spots.indices.map { (.planet($0), far(spots[$0])) }
         for (kind, _) in order.sorted(by: { $0.1 > $1.1 }) {
             switch kind {
@@ -284,27 +312,25 @@ final class GalaxyFrame {
             let active = look.focus != nil && (l.a == look.focus || l.b == look.focus)
             route(spots[l.a], spots[l.b], lens, t, k, active: active, faded: !active && (look.dim(l.a) || look.dim(l.b)))
         }
-        finish(look)
+        Self.finish(look, columns: columns, rows: rows, depth: depth, dust: &dust,
+                    light: &light, colors: &colors, levels: &levels)
     }
 
     // MARK: Fundo
 
     /// Estrelas muito longe: só giram com a câmera.
-    private func sky(_ lens: GalaxyLens, _ t: Double) {
-        for i in 0..<900 {
-            let y = DotSky.hash(i, 401) * 2 - 1, a = DotSky.hash(i, 402) * 2 * .pi, r = (1 - y * y).squareRoot()
-            let far = lens.camera.target + Vec(cos(a) * r, y, sin(a) * r) * 50_000
-            guard let s = lens.project(far), let c = index(s.x, s.y) else { continue }
-            let size = DotSky.hash(i, 403)
-            dust[c] = SIMD4(0.8, 0.8, 0.8, 1) * Float(0.2 + size * size * 0.5 + 0.12 * sin(t * (0.5 + size) + Double(i)))
-        }
+    private static let backdrop: [(Vec, Double)] = (0..<900).map { i in
+        let y = DotSky.hash(i, 401) * 2 - 1, a = DotSky.hash(i, 402) * 2 * .pi, r = (1 - y * y).squareRoot()
+        return (Vec(cos(a) * r, y, sin(a) * r) * 50_000, DotSky.hash(i, 403))
     }
 
-    private func grain(_ p: BrainGalaxy.Grain, _ lens: GalaxyLens) {
-        guard let s = lens.project(p.at), let c = index(s.x, s.y) else { return }
-        // Perto da câmera cada grão vira uma estrelinha; longe, eles se somam numa nuvem.
-        let w = p.light * Float(min(0.5, 230 / s.z) * min(1, (s.z - GalaxyLens.near) / 60))
-        dust[c] += SIMD4(p.color * w, w)
+    private func sky(_ lens: GalaxyLens, _ t: Double) {
+        for (i, point) in Self.backdrop.enumerated() {
+            let far = lens.camera.target + point.0
+            guard let s = lens.project(far), let c = index(s.x, s.y) else { continue }
+            let size = point.1
+            dust[c] = SIMD4(0.8, 0.8, 0.8, 1) * Float(0.2 + size * size * 0.5 + 0.12 * sin(t * (0.5 + size) + Double(i)))
+        }
     }
 
     // MARK: Corpos
@@ -349,6 +375,7 @@ final class GalaxyFrame {
         let o = Double(planet.seed % 97), fade: Float = dim ? 0.3 : 1
         let tone = mix(star.color, RGB(repeating: 1), Float(planet.seed % 31) / 31 * 0.22)
         let bright = mix(tone, RGB(repeating: 1), 0.5)
+        let ct = cos(tilt), st = sin(tilt), cs = cos(spin), ss = sin(spin)
         each(p.x, p.y, r + Self.cell * 1.1) { c, ex, ey in
             let k = (r + Self.cell * 1.1) / r, x = ex * k, y = ey * k, d2 = x * x + y * y
             // Folga escura em volta, para a silhueta ler sobre a poeira.
@@ -356,8 +383,8 @@ final class GalaxyFrame {
             let z = (1 - d2).squareRoot(), n = lens.world(x, y, z)
             let shade = max(0, dot(n, sun))
             // Gira em volta do próprio eixo, um pouco inclinado.
-            let ny = n.y * cos(tilt) - n.x * sin(tilt), nx0 = n.x * cos(tilt) + n.y * sin(tilt)
-            let nx = nx0 * cos(spin) + n.z * sin(spin), nz = n.z * cos(spin) - nx0 * sin(spin)
+            let ny = n.y * ct - n.x * st, nx0 = n.x * ct + n.y * st
+            let nx = nx0 * cs + n.z * ss, nz = n.z * cs - nx0 * ss
             func rough(_ f: Double) -> Double {
                 (DotSky.noise(nx * f + o, ny * f + o) + DotSky.noise(nz * f + o + 40, ny * f + nx * f * 0.5 + 40)) / 2
             }
@@ -402,10 +429,9 @@ final class GalaxyFrame {
 
     private func orbits(_ g: BrainGalaxy, _ lens: GalaxyLens, _ look: Look) {
         for (i, s) in g.stars.enumerated() where s.count > 0 {
-            let last = g.planets.filter { $0.star == i }.map { BrainGalaxy.orbit($0.slot).ring }.max() ?? 0
-            for ring in 0...last {
+            guard let m = lens.project(s.center) else { continue }
+            for ring in 0...s.lastRing {
                 let r = g.orbitRadius(star: i, ring: ring)
-                guard let m = lens.project(s.center) else { continue }
                 let steps = max(24, min(700, Int(2 * .pi * r * lens.focal / m.z / (Self.cell * 2))))
                 let lit = look.hoveredStar == i
                 for k in 0..<steps {
@@ -477,7 +503,8 @@ final class GalaxyFrame {
         light[c] = Float(l); colors[c] = color
     }
 
-    private func finish(_ look: Look) {
+    private static func finish(_ look: Look, columns: Int, rows: Int, depth: [Float], dust: inout [SIMD4<Float>],
+                               light: inout [Float], colors: inout [RGB], levels: inout [UInt8]) {
         for r in look.quiet {
             let x0 = max(0, Int(r.minX / Self.cell)), x1 = min(columns - 1, Int(r.maxX / Self.cell))
             let y0 = max(0, Int(r.minY / Self.cell)), y1 = min(rows - 1, Int(r.maxY / Self.cell))
@@ -500,11 +527,16 @@ final class GalaxyFrame {
                         l = min(0.8, d.w)
                         colors[c] = RGB(d.x, d.y, d.z) / d.w * (0.42 + 0.4 * l)
                     }
-                    let spark = look.trail.isEmpty ? 0 : look.trail.level(.init(column: column, row: row))
-                    if spark > 0 { levels[c] = UInt8(spark); colors[c] = RGB(repeating: 0.5); continue }
                 }
                 levels[c] = l <= 0 ? 0 : UInt8(min(4, max(0, Int(l * 4 + Float(DotSky.dither(column, row)) * 0.9))))
             }
+        }
+        // O rastro só pode mudar células acesas pelo mouse. Mantém a precedência dos corpos e das linhas.
+        for cell in look.trail.heat.keys where cell.column >= 0 && cell.column < columns && cell.row >= 0 && cell.row < rows {
+            let c = cell.row * columns + cell.column
+            guard light[c] == 0, depth[c] == .infinity else { continue }
+            let spark = look.trail.level(cell)
+            if spark > 0 { levels[c] = UInt8(spark); colors[c] = RGB(repeating: 0.5) }
         }
     }
 

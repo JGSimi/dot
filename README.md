@@ -26,7 +26,13 @@ Terminal nativo de macOS para trabalhar com [Claude Code](https://claude.com/cla
   Abre HTML independente, SVG, imagens e PDF. Para páginas com arquivos auxiliares, use um servidor local.
   No Global, guarde os artefatos em `~/.dot/artifacts` e passe o caminho absoluto.
 - **Brain** (`⌘J`). Memória compartilhada por todas as sessões: notas em Markdown em `~/.dot/brain`,
-  vistas como uma galáxia em 3D (cada pasta é uma estrela, cada nota um planeta) e editáveis no próprio app.
+  vistas como uma galáxia em 3D e editáveis no próprio app. As quatro estrelas iniciais são um ponto de partida.
+  Claude e Codex podem criar novas estrelas por assunto, acrescentar memórias e ligar projetos com
+  `[[estrela/nota]]`. Por exemplo, peça “Guarde uma técnica de animação na estrela movimento e ligue ao Dot”.
+  A pasta `movimento` aparece como uma estrela e cada arquivo Markdown dentro dela vira um planeta.
+  No canvas, clique em **Ver Brain** (ou no menu **…** em janelas estreitas) para acompanhar as mudanças
+  ao lado das sessões. O cabeçalho mostra as notas novas e atualizadas. Clique no cartão para interagir,
+  numa estrela para aproximar ou num planeta para abrir a nota. Fechar o cartão mantém as memórias.
 
 ## Retomar conversas
 

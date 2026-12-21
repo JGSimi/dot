@@ -172,7 +172,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   "Aguardando…" enquanto há mensagem na fila). Clicar abre a conversa (quem mandou, hora, texto e como chegou:
   no prompt, durante o trabalho, na fila, não entregue) com "Desconectar sessões"; clique direito dá o menu.
   - **Um canal só, pelo Dot.** Toda sessão nasce com o servidor MCP `dot` (o próprio executável com `--dot-mcp
-    <porta>`), com quatro ferramentas: `dot_send` (manda), `dot_peers` (conexões, estado, tarefa e fila de cada uma) e
+    <porta> --brain-root <pasta>`), com as três ferramentas da Brain descritas abaixo e mais quatro: `dot_send` (manda), `dot_peers` (conexões, estado, tarefa e fila de cada uma) e
     `dot_screen` (a tela e o histórico recente de uma conectada, sob pedido) e `dot_preview` (abre uma página ou artefato para o usuário, sem exigir conexão). Claude com Claude também usa `dot_send`,
     não `SendMessage`: assim o Dot confere a ligação a cada envio (o remetente vem da porta, nunca do texto),
     desconectar corta de verdade e tudo fica no histórico. O hook `guard` (`PreToolUse` de `SendMessage`) recusa
@@ -227,17 +227,25 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   Servidor que para mostra aviso e a página recarrega sozinha quando ele volta. As páginas ficam vivas ao sair e
   voltar ao workflow (`WebPage.open`), não entre lançamentos.
 - **Brain** (`Brain.swift`, `BrainView.swift`, `⌘J` ou botão do cérebro acima dos arquivos): memória compartilhada
-  entre todas as sessões. Por baixo, pastas e `.md` em `~/.dot/brain` ligados por `[[nome-da-nota]]`; toda sessão
-  nasce com `--add-dir ~/.dot/brain` e `--append-system-prompt` com `~/.dot/brain-sessao.md` (consultar no começo,
-  gravar o que for durável, nunca segredos). Na tela, uma **galáxia em 3D** desenhada em pontos (pedido do João, inspirada em
-  No Man's Sky): cada pasta de primeiro nível é uma estrela colorida (paleta fixa; vazia = só o contorno), cada nota um
+  entre todas as sessões, em arquivos Markdown ligados por `[[estrela/nota]]` ou `[[nome-da-nota]]`. Claude e Codex
+  recebem `--add-dir ~/.dot/brain` e a orientação de `Brain.guidance` pelo MCP. O Claude recebe também
+  `--append-system-prompt` com `~/.dot/brain-sessao.md`. As quatro pastas iniciais são exemplos. Cada sessão
+  pode criar temas duráveis, sem guardar segredos. `BrainTools.swift` executa no auxiliar MCP, fora da janela.
+  `dot_brain_search` lista estrelas e busca termos, `dot_brain_read` inclui ligações de ida e volta e
+  `dot_brain_remember` cria uma estrela junto com a nota ou acrescenta texto datado, com bloqueio entre sessões.
+  Na tela, uma **galáxia em 3D** desenhada em pontos (pedido do João, inspirada em
+  No Man's Sky): cada pasta de primeiro nível é uma estrela colorida (cor estável pelo nome, vazia = só o contorno), cada nota um
   planeta em órbita dela (maior = mais ligações; com 4 ou mais ganha anel), cada `[[ligação]]` uma rota pontilhada, e as notas
   soltas orbitam o miolo. Arrastar gira, dois dedos movem, pinça ou ⌘+rolagem aproxima no cursor; clicar na estrela (ou na
   legenda) voa até a pasta, clicar no planeta voa até a nota e abre o editor à direita; fechar volta para onde se estava;
   Esc, `0`, clique duplo no fundo ou "Ver tudo" mostra tudo. Passar o mouse para as órbitas, acende as rotas da nota e mostra
   o cartão. Busca (⌘F) apaga o resto; "Criar nota" pergunta a pasta. O editor salva sozinho; o nome do arquivo é o título;
   `[[ligação]]` clicável cria a nota se não existir; "Ligada a" embaixo.
-  A conta é pura (`BrainGalaxy`: lugares, câmera, z-buffer por célula de 5 pt, níveis e Bayer do `DotSky`) e `GalaxyBitmap`
+  No canvas, “Ver Brain” abre um único `BrainCard` junto ao projeto, mantido durante a execução. Usa o mesmo
+  `BrainGraphView` e acompanha a árvore inteira por FSEvents. Um clique no planeta abre a nota na Brain completa.
+  `BrainObserver` agrupa eventos em uma fila de leitura fora da interface. O cache de cada nota guarda a prévia
+  e os destinos das ligações, resolvidos novamente contra a lista de arquivos. A edição local invalida leituras pendentes.
+  O mapa cresce em anéis e a legenda rola. A conta é pura (`BrainGalaxy`: lugares, câmera, z-buffer por célula de 5 pt, níveis e Bayer do `DotSky`) e `GalaxyBitmap`
   pinta num `IOSurface`. 12 quadros por segundo parado, 60 ao mexer; para fora da vista e com "Reduzir movimento". Uma nota
   nova não tira as outras da órbita. Para ver sem abrir o app: `DOT_RENDER=<pasta> swift test --filter testRenderBrain`.
   Atualiza sozinho via FSEvents quando uma sessão grava. Cada dot aberto ganha `projetos/<nome>.md` se faltar.
@@ -245,7 +253,11 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   Return entra, `+`/`−` zoom, `0` mostra tudo. No brain, setas andam entre notas, Return abre, `+`/`−` zoom e `0` mostra tudo.
 - Sem nenhum dot (fechou a última sessão), a janela fica com a tela vazia: "Abrir projeto" e reabrir o último.
 - Pastas do brain ficam sem acento no disco (links das sessões dependem disso); a tela mostra
-  `Brain.displayName` ("Decisões", "Convenções").
+  `Brain.displayName`: o nome de `<estrela>/.titulo` (uma linha, oculto, não vira planeta), senão os conhecidos
+  ("Decisões", "Convenções"), senão as terminações -cao/-coes/-sao/-soes acentuadas. A sessão dá o nome no `title` do
+  `dot_brain_remember` ao criar a estrela (só grava se ainda não houver); "Criar pasta" e "Renomear pasta" na tela gravam
+  o `.titulo` e nunca mudam a pasta, para nenhuma ligação quebrar. `DOT_RENDER=<pasta> swift test --filter
+  testRenderVastBrain` mostra um universo de 36 estrelas.
 - As sessões abertas são salvas (`sessionWorkspace`, uma entrada por sessão) e reabertas no próximo lançamento, na mesma
   conversa. O Claude só grava o histórico depois da primeira mensagem: sem ele (`ClaudeStatusLine.hasConversation`), a
   sessão abre nova, porque `--resume` daria erro e deixaria só o shell.

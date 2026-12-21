@@ -49,6 +49,8 @@ final class FileTree {
     private(set) var cache: [String: FileNode] = [:]
     private var stream: FSEventStreamRef?
     var onChange: (([FileNode]) -> Void)?
+    /// A Brain acompanha também as pastas que nunca foram expandidas no explorador.
+    var onSubtreeChange: (() -> Void)?
 
     init(directory: URL) {
         root = FileNode(url: directory, isDirectory: true, parent: nil)
@@ -94,6 +96,7 @@ final class FileTree {
     }
 
     private func handle(changedDirectories paths: [String]) {
+        if !paths.isEmpty { onSubtreeChange?() }
         var changed: [FileNode] = []
         for raw in paths {
             let path = URL(fileURLWithPath: raw).standardizedFileURL.path

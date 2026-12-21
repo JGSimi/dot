@@ -150,6 +150,7 @@ final class WorkspaceNavigationTests: XCTestCase {
     func workflowNewSession(in dot: Dot, tool: SessionTool) {}
     func workflowExpand(_ session: Session) {}
     func workflowOpenFile(_ url: URL) {}
+    func workflowBrain(_ note: URL?) {}
 }
 
 extension WorkspaceNavigationTests {
@@ -243,5 +244,72 @@ extension WorkspaceNavigationTests {
         let labels = pills.flatMap { views(NSTextField.self, in: $0) }.map(\.stringValue)
         XCTAssertEqual(labels, ["2 mensagens"])
         view.detachAll()
+    }
+}
+
+extension WorkspaceNavigationTests {
+    @MainActor func testLiveBrainOnCanvas() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let host = LayoutHost()
+        let dot = Dot(directory: root)
+        let session = Session(directory: root, handle: "demo-1")
+        host.dots = [dot]
+        dot.sessions = [session]
+        dot.current = session
+        let rect = NSRect(x: 0, y: 0, width: 1400, height: 780)
+        let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        let view = WorkflowView(frame: rect)
+        window.contentView = view
+        view.host = host
+        view.reload()
+        view.canvas.openBrain(root: root)
+        let item = try XCTUnwrap(BrainMap.current)
+        defer {
+            if BrainMap.current === item { item.map.canvas?.closeItem(item) }
+            view.detachAll()
+            window.contentView = nil
+        }
+        XCTAssertNil(view.canvas.focusedItem)
+        XCTAssertFalse(item.frame.intersects(try XCTUnwrap(session.canvasFrame)))
+        let tools = BrainTools(root: root)
+        for name in ["design", "movimento", "projetos", "ideias", "swift"] {
+            XCTAssertFalse(tools.call("dot_brain_remember", ["path": name + "/teste.md", "text": "Registro [[projetos/teste]]"]).isError)
+        }
+        let limit = Date().addingTimeInterval(4)
+        while item.map.graph.linkCount != 4 && Date() < limit {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(item.map.graph.zones.count, 5)
+        XCTAssertEqual(item.map.graph.linkCount, 4)
+        XCTAssertFalse(tools.call("dot_brain_remember", ["path": "swift/teste.md", "text": "Outra descoberta"]).isError)
+        let updated = Date().addingTimeInterval(4)
+        while !item.map.activity.contains("Nota atualizada") && Date() < updated {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(item.map.activity, "Nota atualizada · swift/teste")
+        view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(item.map.graph.isHidden)
+        if let out = ProcessInfo.processInfo.environment["DOT_RENDER"] {
+            let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out).appendingPathComponent("brain-canvas.png"))
+        }
+        view.canvas.openBrain(root: root)
+        XCTAssertTrue(view.canvas.focusedItem === item)
+        XCTAssertEqual(CanvasItem.open.filter { $0 is BrainMap }.count, 1)
+        let frame = item.frame
+        view.detachAll()
+        let restored = WorkflowView(frame: rect)
+        restored.host = host
+        window.contentView = restored
+        restored.reload()
+        XCTAssertTrue(item.card.superview === restored.canvas)
+        XCTAssertEqual(item.card.frame, frame)
+        XCTAssertTrue(restored.canvas.closeItem(item))
+        XCTAssertNil(BrainMap.current)
+        restored.detachAll()
     }
 }

@@ -17,7 +17,7 @@ enum Shell {
         let shell = userShell
         let loginName = "-" + (shell as NSString).lastPathComponent
         let binary = Bundle.main.executableURL!.path
-        let arguments = ["--dot-mcp", port]
+        let arguments = ["--dot-mcp", port, "--brain-root", Brain.root.path]
         let brain = quote(Brain.root.path)
         let command: String
         switch tool {
@@ -36,7 +36,7 @@ enum Shell {
                 encoder.outputFormatting = .withoutEscapingSlashes
                 return String(decoding: try! encoder.encode(value), as: UTF8.self)
             }
-            // As ferramentas do Dot só alcançam sessões que o usuário conectou: sem pedir aprovação a cada uso.
+            // A ponte restringe mensagens às conexões. A Brain é compartilhada mesmo sem conexão.
             let config = "mcp_servers.dot={command=\(toml(binary)),args=\(toml(arguments)),default_tools_approval_mode=\"approve\"}"
             command = "codex --no-daemon --add-dir \(brain) -c \(quote(config))"
         }

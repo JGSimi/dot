@@ -171,10 +171,11 @@ final class LinkTests: XCTestCase {
         let pre = try XCTUnwrap(hooks["PreToolUse"] as? [[String: Any]])
         XCTAssertEqual(pre.first?["matcher"] as? String, "SendMessage")
         XCTAssertTrue(commands("PreToolUse").contains { $0.hasSuffix(" guard") })
-        XCTAssertEqual(DotMCP.tools.compactMap { $0["name"] as? String }, ["dot_send", "dot_peers", "dot_screen", "dot_preview"])
+        XCTAssertEqual(DotMCP.tools.compactMap { $0["name"] as? String }, ["dot_send", "dot_peers", "dot_screen", "dot_preview",
+            "dot_brain_search", "dot_brain_read", "dot_brain_remember"])
     }
 
-    func testMCPExposesFourToolsAndInstructions() throws {
+    func testMCPExposesToolsAndInstructions() throws {
         let initReply = DotMCP.respond(["method": "initialize", "id": 0, "params": ["protocolVersion": "2025-06-18"]]) { _ in
             XCTFail(); return .failure("")
         }
@@ -182,7 +183,7 @@ final class LinkTests: XCTestCase {
         XCTAssertTrue((result["instructions"] as? String)?.contains("não SendMessage") == true)
         let list = DotMCP.respond(["method": "tools/list", "id": 1]) { _ in .failure("") }
         let tools = try XCTUnwrap((list?["result"] as? DotMCP.Object)?["tools"] as? [DotMCP.Object])
-        XCTAssertEqual(tools.count, 4)
+        XCTAssertEqual(tools.count, 7)
 
         var seen: [SessionBridge.Request] = []
         func call(_ name: String, _ args: DotMCP.Object) -> DotMCP.Object? {

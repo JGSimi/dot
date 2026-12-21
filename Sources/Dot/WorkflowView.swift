@@ -17,6 +17,7 @@ protocol WorkflowHost: AnyObject {
     func workflowNewSession(in dot: Dot, tool: SessionTool)
     /// Abre outro arquivo a partir de um cartão (link no texto).
     func workflowOpenFile(_ url: URL)
+    func workflowBrain(_ note: URL?)
     /// Sai do canvas com a sessão ocupando a janela toda.
     func workflowExpand(_ session: Session)
 }
@@ -71,6 +72,7 @@ final class WorkflowView: NSView {
     private var feedback = CanvasFeedback()
     private var pinching = false
     private var panButton: Int?
+    private let brainButton = TextButton(symbol: "brain", title: "Ver Brain")
     private let localhostButton = TextButton(symbol: "globe", title: "Abrir página")
     private var servers: [LocalServer] = []
     private var serverTimer: Timer?
@@ -124,8 +126,10 @@ final class WorkflowView: NSView {
         arrangeButton.toolTip = "Reorganizar os cartões e restaurar os tamanhos"
         fitButton.action = { [weak self] in self?.fitAll(animated: true) }
         fitButton.toolTip = "Enquadrar todos os cartões (0 no canvas)"
+        brainButton.action = { [weak self] in self?.canvas.openBrain() }
+        brainButton.toolTip = "Mostrar a Brain em tempo real no canvas"
         localhostButton.action = { [weak self] in self?.showServersMenu() }
-        for b in [localhostButton, arrangeButton, fitButton] { actions.addSubview(b) }
+        for b in [brainButton, localhostButton, arrangeButton, fitButton] { actions.addSubview(b) }
         more.action = { [weak self] in self?.showMore() }
         actions.addSubview(more)
         pending.isHidden = true
@@ -155,10 +159,11 @@ final class WorkflowView: NSView {
         pending.sizeToFit()
         pending.frame = NSRect(x: 14, y: bounds.height - 46, width: pending.frame.width, height: 32)
         let available = bounds.width - (pending.isHidden ? 28 : pending.frame.maxX + 24)
-        let buttons = [localhostButton, arrangeButton, fitButton]
+        let buttons = [brainButton, localhostButton, arrangeButton, fitButton]
         buttons.forEach { $0.sizeToFit() }
         let compact = buttons
             .reduce(CGFloat(8)) { $0 + $1.frame.width + 2 } > available
+        brainButton.isHidden = compact
         localhostButton.isHidden = compact
         arrangeButton.isHidden = compact
         fitButton.isHidden = compact && available < fitButton.frame.width + 40
@@ -189,6 +194,7 @@ final class WorkflowView: NSView {
         let menu = NSMenu()
         if fitButton.isHidden { menu.addItem(ClosureMenuItem("Ver tudo") { [weak self] in self?.fitAll(animated: true) }) }
         menu.addItem(ClosureMenuItem("Organizar cartões") { [weak self] in self?.arrange(animated: true) })
+        menu.addItem(ClosureMenuItem("Ver Brain no canvas") { [weak self] in self?.canvas.openBrain() })
         menu.addItem(ClosureMenuItem("Abrir página") { [weak self] in self?.showServersMenu() })
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY), in: more)
     }
@@ -462,6 +468,10 @@ final class WorkflowView: NSView {
         navigate(to: fitted(rect.insetBy(dx: -48, dy: -48)), duration: animated ? 0.28 : 0)
     }
 
+    func showTogether(_ rect: NSRect) {
+        navigate(to: fitted(rect.insetBy(dx: -36, dy: -36)), duration: 0.26)
+    }
+
     func focus(_ card: CanvasCard) {
         card.focusCard()
         navigate(to: fitted(card.frame.insetBy(dx: -36, dy: -36)), duration: 0.26)
@@ -535,6 +545,7 @@ final class WorkflowView: NSView {
     private var zoomApply: DispatchWorkItem?
 
     @objc private func zoomChanged() {
+        BrainMap.current?.map.updateVisibility()
         grid.needsDisplay = true
         // Os terminais redesenham no tamanho novo quando o zoom para (não a cada quadro da pinça).
         zoomApply?.cancel()
@@ -788,7 +799,19 @@ final class WorkflowCanvas: NSView {
         updateWires()
     }
 
-    // MARK: Páginas e arquivos
+    // MARK: Brain, páginas e arquivos
+
+    func openBrain(root: URL = Brain.root) {
+        if let existing = BrainMap.current { workflow?.focus(existing.card); return }
+        let current = dots.first { dot in dot.sessions.contains { $0 === host?.currentSession } }
+        let size = CanvasStyle.cardSize
+        let item = BrainMap(url: root, frame: NSRect(origin: place(size, near: current), size: size))
+        add(item, focus: false)
+        // Mantém o teclado na sessão e enquadra os dois para acompanhar as mudanças.
+        if let current, let rect = groupRect(current) {
+            workflow?.showTogether(rect.union(item.frame))
+        } else { workflow?.focus(item.card) }
+    }
 
     func openPage(_ url: URL, near dot: Dot?, focus: Bool = true) {
         if let p = WebPage.pages.first(where: { $0.web.currentURL == url }) {

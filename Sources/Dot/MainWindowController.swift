@@ -1089,7 +1089,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let focused = isBrain ? nil : workflow?.canvas.focusedItem
         switch item.action {
         case #selector(closeSession(_:)):
-            item.title = focused is OpenFile ? "Fechar arquivo" : focused != nil ? "Fechar página" : "Fechar sessão"
+            item.title = focused is BrainMap ? "Fechar Brain no canvas" : focused is OpenFile ? "Fechar arquivo" : focused != nil ? "Fechar página" : "Fechar sessão"
             return focused != nil || currentSession != nil
         case #selector(closePreview(_:)):
             return focused is OpenFile || currentDot?.previewURL != nil
@@ -1391,7 +1391,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         isBrain ? exitBrain() : enterBrain()
     }
 
+    func workflowBrain(_ note: URL?) {
+        if !isBrain { enterBrain() }
+        if let note { brain?.open(note) }
+    }
+
     private func enterBrain() {
+        BrainMap.current?.map.isHidden = true
         if currentDot?.previewURL != nil { closePreview(nil) }
         let b = BrainView(frame: content.bounds)
         b.autoresizingMask = [.width, .height]
@@ -1413,6 +1419,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         b.closeEditor()
         b.removeFromSuperview()
         brain = nil
+        BrainMap.current?.map.isHidden = false
         sessionBar.isHidden = isWorkflow
         focusCurrent()
         refresh()

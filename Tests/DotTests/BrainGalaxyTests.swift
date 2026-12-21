@@ -59,7 +59,14 @@ final class BrainGalaxyTests: XCTestCase {
 
     func testSystemsDoNotOverlapAndFit() {
         let many = BrainGalaxy(stars: [("", white)] + (0..<9).map { ("s\($0)", white) }, notes: [("README.md", "")] + (0..<60).map { ("s\($0 % 7)/\($0).md", "s\($0 % 7)") }, links: [])
-        for g in [sample(), many] {
+        // Universo grande: 48 estrelas de tamanhos diferentes, de vazias a cheias, em mais de um anel.
+        let vast = BrainGalaxy(stars: [("", white)] + (0..<48).map { ("e\($0)", white) },
+                               notes: (0..<600).map { n -> (String, String) in let s = (n * n) % 48; return ("e\(s)/\(n).md", "e\(s)") }, links: [])
+        let core = vast.stars[0].reach
+        XCTAssertGreaterThan(Set(vast.stars.dropFirst().map { (length(SIMD2($0.center.x, $0.center.z)) / 50).rounded() }).count, 2)
+        XCTAssertLessThan(vast.radius, 4000)
+        XCTAssertGreaterThan(core, 0)
+        for g in [sample(), many, vast] {
             for i in g.stars.indices { for j in g.stars.indices where j > i {
                 XCTAssertGreaterThan(length(g.stars[i].center - g.stars[j].center), g.stars[i].reach + g.stars[j].reach)
             } }
@@ -221,6 +228,44 @@ final class BrainGalaxyTests: XCTestCase {
         XCTAssertLessThan(v.camera.distance, far * 0.8)
         let there = try XCTUnwrap(v.spot(ofStar: "projetos"))
         XCTAssertEqual(there.x, v.bounds.midX, accuracy: 60)
+    }
+
+    /// Com `DOT_RENDER`: um universo grande, de mentira (36 estrelas), com a legenda, para ver as cores, os anéis e a rolagem.
+    func testRenderVastBrain() throws {
+        guard let out = ProcessInfo.processInfo.environment["DOT_RENDER"] else { throw XCTSkip("sem DOT_RENDER") }
+        let topics = Brain.regions + ["pessoas", "swift", "design-de-interface", "clientes", "ia", "marketing", "financas", "saude", "musica",
+                                      "livros", "receitas", "viagens", "jogos", "fotografia", "astronomia", "investimentos", "idiomas",
+                                      "ferramentas", "automacao", "seguranca", "infra", "dados", "video", "escrita", "filosofia",
+                                      "historia", "matematica", "fisica", "quimica", "biologia", "carros", "vazia"]
+        var notes = ["README.md"], links: [(String, String)] = []
+        for (k, t) in topics.enumerated() where t != "vazia" {
+            for n in 0..<(1 + (k * 7) % 13) { notes.append("\(t)/\(t)-\(n).md") }
+            if k > 0 { links.append(("\(t)/\(t)-0.md", "\(topics[k - 1])/\(topics[k - 1])-0.md")) }
+        }
+        let snap = Brain.Snapshot(items: topics.map { item($0, .folder) } + notes.map { item($0, .note) }, edges: links.map { ($0.0, $0.1, true) })
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 1400, height: 880))
+        holder.wantsLayer = true
+        let v = BrainGraphView(frame: .zero), legend = BrainLegend(frame: .zero)
+        v.load(snap)
+        legend.update(zones: v.zones, notes: notes.count, links: links.count)
+        legend.fit(maxHeight: holder.bounds.height - 88)
+        legend.frame.origin = NSPoint(x: 14, y: holder.bounds.height - 14 - legend.frame.height)
+        v.insets = NSEdgeInsets(top: 64, left: legend.frame.maxX + 16, bottom: 40, right: 24)
+        holder.addSubview(v); holder.addSubview(legend)
+        v.setFrameSize(holder.bounds.size)
+        XCTAssertLessThanOrEqual(legend.frame.height, holder.bounds.height - 88)
+        XCTAssertEqual(Set(v.zones.map { "\($0.color)" }).count, v.zones.count, "cada estrela com a sua cor")
+        func save(_ name: String) throws {
+            for _ in 0..<300 { v.advance(by: 1 / 60) }
+            let rep = try XCTUnwrap(holder.bitmapImageRepForCachingDisplay(in: holder.bounds))
+            holder.cacheDisplay(in: holder.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out).appendingPathComponent(name + ".png"))
+        }
+        let start = Date()
+        for _ in 0..<200 { v.advance(by: 1 / 60) }
+        print("quadro inteiro (36 estrelas): \(String(format: "%.2f", Date().timeIntervalSince(start) / 200 * 1000)) ms")
+        try save("vasto-1-tudo")
+        v.focus(on: "astronomia"); try save("vasto-2-sistema")
     }
 
     /// Com `DOT_RENDER`: o relógio de verdade, numa janela à vista que não toma o foco. Mede o custo parado.

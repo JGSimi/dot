@@ -1,6 +1,7 @@
 import AppKit
 
-if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--dot-mcp" {
+if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--dot-mcp",
+   CommandLine.arguments.count == 3 || (CommandLine.arguments.count == 5 && CommandLine.arguments[3] == "--brain-root") {
     DotMCP.run(port: CommandLine.arguments[2])
     exit(0)
 }

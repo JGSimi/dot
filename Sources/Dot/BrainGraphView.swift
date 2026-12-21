@@ -5,6 +5,10 @@ import simd
 /// uma rota entre planetas. A conta fica em `BrainGalaxy`; aqui ficam a câmera, os nomes, o mouse e o teclado.
 final class BrainGraphView: NSView {
     weak var brain: BrainView?
+    var openFromCanvas: ((URL?) -> Void)?
+    private func openNote(_ url: URL) {
+        if let openFromCanvas { openFromCanvas(url) } else { brain?.open(url) }
+    }
 
     struct Zone {
         let id: String          // pasta ("" = notas soltas na raiz)
@@ -61,7 +65,9 @@ final class BrainGraphView: NSView {
     private var hovered: Int?
     private var hoveredStar: Int?
     var selectedID: String? { didSet { if selectedID != oldValue { wake() } } }
-    var filter = "" { didSet { if filter != oldValue { wake() } } }
+    private var filteredNotes: [Bool] = []
+    private var filteredStars: [Bool] = []
+    var filter = "" { didSet { if filter != oldValue { updateFilter(); wake() } } }
     private var mouse = CGPoint.zero
     private var trail = MeteorTrail()
 
@@ -114,15 +120,16 @@ final class BrainGraphView: NSView {
         var zs = folders.sorted { a, b in
             let ka = Brain.regions.firstIndex(of: a.id) ?? 99, kb = Brain.regions.firstIndex(of: b.id) ?? 99
             return ka != kb ? ka < kb : a.name.localizedStandardCompare(b.name) == .orderedAscending
-        }.map { Zone(id: $0.id, name: Brain.displayName($0.name), url: $0.url, color: colors[$0.id] ?? Brain.looseColor, count: 0) }
+        }.map { Zone(id: $0.id, name: $0.displayTitle ?? Brain.displayName($0.name), url: $0.url, color: colors[$0.id] ?? Brain.looseColor, count: 0) }
         if notes.contains(where: { $0.region.isEmpty }) {
             zs.insert(Zone(id: "", name: "Soltas", url: Brain.root, color: Brain.looseColor, count: 0), at: 0)
         }
-        for n in notes { if let i = zs.firstIndex(where: { $0.id == n.region }) { zs[i].count += 1 } }
+        let zoneIndex = Dictionary(uniqueKeysWithValues: zs.enumerated().map { ($1.id, $0) })
+        for n in notes { if let i = zoneIndex[n.region] { zs[i].count += 1 } }
         zones = zs
 
         let links = snap.edges.filter(\.2).map { ($0.0, $0.1) }
-        let now = zs.map(\.id) + ["|"] + notes.map(\.id) + ["|"] + links.map { "\($0.0)>\($0.1)" }
+        let now = zs.map { $0.id + "=" + $0.name } + ["|"] + notes.map(\.id) + ["|"] + links.map { "\($0.0)>\($0.1)" }
         let changed = now != content
         if changed {  // gravar dentro de uma nota não mexe no mapa
             content = now
@@ -140,12 +147,13 @@ final class BrainGraphView: NSView {
         }
         let byID = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         items = galaxy.planets.compactMap { byID[$0.id] }
+        updateFilter()
         buildNames()
         if changed {
             refitIfHome()
             renderNow()  // os corpos na tela têm de ser os de agora: o mouse pode perguntar por eles antes do próximo quadro
         }
-        hint.isHidden = !(galaxy.links.isEmpty && items.count <= zones.count + 2)
+        hint.isHidden = openFromCanvas != nil || !(galaxy.links.isEmpty && items.count <= zones.count + 2)
         wake()
     }
 
@@ -172,10 +180,15 @@ final class BrainGraphView: NSView {
 
     func firstMatchURL() -> URL? {
         guard !filter.isEmpty else { return nil }
-        return items.first(where: matches)?.url
+        return filteredNotes.firstIndex(of: false).map { items[$0].url }
     }
 
-    private func matches(_ n: Brain.Item) -> Bool { filter.isEmpty || n.name.lowercased().contains(filter) }
+    private func updateFilter() {
+        guard !filter.isEmpty else { filteredNotes = []; filteredStars = []; return }
+        filteredNotes = items.map { !$0.name.lowercased().contains(filter) }
+        filteredStars = Array(repeating: true, count: zones.count)
+        for i in items.indices where !filteredNotes[i] { filteredStars[galaxy.planets[i].star] = false }
+    }
 
     // MARK: Câmera
 
@@ -371,11 +384,13 @@ final class BrainGraphView: NSView {
         if let f = focus { lit.insert(f); lit.formUnion(neighbors[f]) }
         let filtering = !filter.isEmpty
         // Só passar o mouse apaga o resto; a nota aberta só acende as ligações dela.
-        let faded = items.indices.map { i in filtering ? !matches(items[i]) : hovered != nil && !lit.contains(i) }
+        let faded = filtering ? filteredNotes : items.indices.map { hovered != nil && !lit.contains($0) }
         var look = GalaxyFrame.Look()
         look.focus = focus
         look.dim = { faded[$0] }
-        look.dimStar = { s in filtering && !self.galaxy.planets.indices.contains { self.galaxy.planets[$0].star == s && !faded[$0] } }
+        if filtering {
+            look.dimStar = { [filteredStars] in filteredStars[$0] }
+        }
         look.selected = selectedID.flatMap { index[$0] }
         look.hoveredStar = hoveredStar
         look.quiet = names.values.compactMap { $0.rect }
@@ -433,11 +448,45 @@ final class BrainGraphView: NSView {
         for (key, n) in names where !keep.contains(key) { n.layer.removeFromSuperlayer(); names[key] = nil }
     }
 
+    /// Só testa colisões no entorno do nome. As bordas acumulam também os corpos fora da tela,
+    /// pois um nome prioritário pode ser posicionado além dela antes de ser ajustado.
+    private struct SpatialIndex {
+        let width, height: Int
+        var bins: [[Int]]
+        init(_ bounds: CGRect) {
+            width = max(1, Int(bounds.width / 64) + 1)
+            height = max(1, Int(bounds.height / 64) + 1)
+            bins = Array(repeating: [], count: width * height)
+        }
+        func col(_ x: CGFloat) -> Int { max(0, min(width - 1, Int(x / 64))) }
+        func row(_ y: CGFloat) -> Int { max(0, min(height - 1, Int(y / 64))) }
+        mutating func insert(_ id: Int, _ rect: CGRect) {
+            for y in row(rect.minY)...row(rect.maxY) {
+                for x in col(rect.minX)...col(rect.maxX) { bins[y * width + x].append(id) }
+            }
+        }
+        func intersects(_ rect: CGRect, where test: (Int) -> Bool) -> Bool {
+            for y in row(rect.minY)...row(rect.maxY) {
+                for x in col(rect.minX)...col(rect.maxX) {
+                    for id in bins[y * width + x] where test(id) { return true }
+                }
+            }
+            return false
+        }
+    }
+
     /// Nomes sem se sobrepor, os mais importantes primeiro. O que não cabe aparece ao chegar perto ou passar o mouse.
     private func placeNames(lit: Set<Int>, faded: [Bool]) {
         struct Wish { let name: Name; let body: GalaxyFrame.Body; let priority: Double; let alpha: Float }
         var wishes: [Wish] = []
         let bodies = frameGrid.bodies, view = bounds.insetBy(dx: -10, dy: -10)
+        var space = SpatialIndex(bounds)
+        let boxes = bodies.map { CGRect(x: $0.x - $0.reach * 0.8, y: $0.y - $0.reach * 0.8, width: $0.reach * 1.6, height: $0.reach * 1.6) }
+        for (i, b) in bodies.enumerated() {
+            let reach = max(b.radius, b.reach * 0.8)
+            space.insert(i, CGRect(x: b.x - reach, y: b.y - reach, width: reach * 2, height: reach * 2))
+        }
+        var shownNames = Set<ObjectIdentifier>()
         for b in bodies {
             let shown: Name?, priority: Double, alpha: Float
             switch b.kind {
@@ -453,15 +502,23 @@ final class BrainGraphView: NSView {
             guard let n = shown else { continue }
             let p = CGPoint(x: b.x, y: b.y)
             // Uma nota pequena passando na frente da estrela não tira o nome da pasta; um corpo que a esconde, sim.
-            let covered = priority < 400 && bodies.contains { $0.z < b.z - 1 && hypot($0.x - b.x, $0.y - b.y) + b.radius * 0.5 < $0.radius }
-            guard view.contains(p), !covered, alpha == 1 || filter.isEmpty else {
-                n.rect = nil; n.layer.opacity = 0; continue
+            func covered() -> Bool {
+                priority < 400 && space.intersects(CGRect(origin: p, size: .zero)) { i in
+                    let other = bodies[i]
+                    return other.z < b.z - 1 && hypot(other.x - b.x, other.y - b.y) + b.radius * 0.5 < other.radius
+                }
             }
+            guard alpha == 1 || filter.isEmpty, view.contains(p), !covered() else {
+                if n.rect != nil { n.rect = nil; n.layer.opacity = 0 }
+                continue
+            }
+            shownNames.insert(ObjectIdentifier(n))
             wishes.append(Wish(name: n, body: b, priority: priority, alpha: alpha))
         }
-        for n in names.values where !wishes.contains(where: { $0.name === n }) { n.rect = nil; n.layer.opacity = 0 }
+        for n in names.values where !shownNames.contains(ObjectIdentifier(n)) && n.rect != nil { n.rect = nil; n.layer.opacity = 0 }
         var taken: [CGRect] = overlays
-        let boxes = bodies.map { CGRect(x: $0.x - $0.reach * 0.8, y: $0.y - $0.reach * 0.8, width: $0.reach * 1.6, height: $0.reach * 1.6) }
+        var labels = SpatialIndex(bounds)
+        for (i, rect) in taken.enumerated() { labels.insert(i, rect) }
         for w in wishes.sorted(by: { $0.priority > $1.priority }) {
             let b = w.body, s = w.name.size, r = b.reach + 5
             func spot(_ side: Int) -> CGRect {
@@ -474,24 +531,30 @@ final class BrainGraphView: NSView {
             }
             func free(_ rect: CGRect) -> Bool {
                 let t = rect.insetBy(dx: -4, dy: -1)
-                return bounds.contains(t) && !taken.contains { $0.intersects(t) } && !zip(boxes, bodies).contains { $1 != b && $0.intersects(t) }
+                return bounds.contains(t) && !labels.intersects(t) { taken[$0].intersects(t) } && !space.intersects(t) { bodies[$0] != b && boxes[$0].intersects(t) }
             }
             let sides = [w.name.side] + [0, 1, 2, 3].filter { $0 != w.name.side }
             var side = sides.first { free(spot($0)) }
             // O nome da pasta pode cobrir corpos menores ou de trás, nunca outro nome nem um corpo maior à frente.
             if side == nil, w.priority >= 250 {
                 side = sides.first { k in
-                    !taken.contains { $0.intersects(spot(k)) } && !zip(boxes, bodies).contains { $1.z < b.z && $1.radius > b.radius && $0.intersects(spot(k)) }
+                    let t = spot(k)
+                    return !labels.intersects(t) { taken[$0].intersects(t) } && !space.intersects(t) {
+                        bodies[$0].z < b.z && bodies[$0].radius > b.radius && boxes[$0].intersects(t)
+                    }
                 }
             }
             guard side != nil || w.priority >= 400 else { w.name.rect = nil; w.name.layer.opacity = 0; continue }
             var rect = spot(side ?? w.name.side)
-            w.name.layer.zPosition = w.priority >= 400 ? 1 : 0
+            let z: CGFloat = w.priority >= 400 ? 1 : 0
+            if w.name.layer.zPosition != z { w.name.layer.zPosition = z }
             rect.origin.x = max(4, min(bounds.width - rect.width - 4, rect.minX))
             if let side { w.name.side = side }
             w.name.rect = rect
+            labels.insert(taken.count, rect)
             taken.append(rect)
-            w.name.layer.position = CGPoint(x: rect.minX.rounded(), y: rect.minY.rounded())
+            let position = CGPoint(x: rect.minX.rounded(), y: rect.minY.rounded())
+            if w.name.layer.position != position { w.name.layer.position = position }
             if w.name.layer.opacity != w.alpha { w.name.layer.opacity = w.alpha }
         }
     }
@@ -593,7 +656,7 @@ final class BrainGraphView: NSView {
         if dragged { NSCursor.pop(); dragged = false; return }
         guard case .body(let kind)? = was else { return }
         switch kind {
-        case .planet(let i): if items.indices.contains(i) { brain?.open(items[i].url) }
+        case .planet(let i): if items.indices.contains(i) { openNote(items[i].url) }
         case .star(let i): if zones.indices.contains(i) { before = nil; focus(on: zones[i].id) }
         }
     }
@@ -643,15 +706,16 @@ final class BrainGraphView: NSView {
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 {
             // Esc volta um passo: fecha a nota, ou mostra tudo de novo.
-            if before != nil || selectedID != nil { brain?.closeEditor() } else { fit(animated: true) }
+            if openFromCanvas != nil { selectedID = nil; fit(animated: true) }
+            else if before != nil || selectedID != nil { brain?.closeEditor() } else { fit(animated: true) }
             return
         }
-        if event.charactersIgnoringModifiers == "f" && event.modifierFlags.contains(.command) { brain?.focusSearch(); return }
+        if event.charactersIgnoringModifiers == "f" && event.modifierFlags.contains(.command) { if let openFromCanvas { openFromCanvas(nil) } else { brain?.focusSearch() }; return }
         // Setas andam de nota em nota (para o lado apertado), Return abre a nota.
         let dirs: [UInt16: CGVector] = [123: CGVector(dx: -1, dy: 0), 124: CGVector(dx: 1, dy: 0),
                                         125: CGVector(dx: 0, dy: 1), 126: CGVector(dx: 0, dy: -1)]
         if let d = dirs[event.keyCode] { selectNote(toward: d); return }
-        if event.keyCode == 36 || event.keyCode == 76, let id = selectedID, let i = index[id] { brain?.open(items[i].url); return }
+        if event.keyCode == 36 || event.keyCode == 76, let id = selectedID, let i = index[id] { openNote(items[i].url); return }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
             let middle = CGPoint(x: area.midX, y: area.midY)
             switch event.charactersIgnoringModifiers {
