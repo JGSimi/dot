@@ -20,6 +20,8 @@ protocol WorkflowHost: AnyObject {
     func workflowBrain(_ note: URL?)
     /// Sai do canvas com a sessão ocupando a janela toda.
     func workflowExpand(_ session: Session)
+    /// Aceita o pedido de permissão da sessão (botão "Aceitar" do cabeçalho).
+    func workflowAccept(_ session: Session)
 }
 
 /// Medidas e cores do canvas (inspirado no Freeform: grade, guias amarelas, pontos azuis de conexão).
@@ -43,6 +45,10 @@ enum CanvasStyle {
     static func snap(_ v: CGFloat) -> CGFloat { (v / grid).rounded() * grid }
 }
 
+extension WorkflowHost {
+    func workflowAccept(_ session: Session) {}
+}
+
 // MARK: - Vista do modo workflow
 
 final class WorkflowView: NSView {
@@ -52,8 +58,6 @@ final class WorkflowView: NSView {
     private let grid = GridView()
     /// Céu de pontos bem fraco, parado em relação à janela: o canvas passa na frente.
     private let sky = DotSkyView(style: .canvas)
-    var onPending: (() -> Void)?
-    private let pending = TextButton(symbol: "arrow.right.circle.fill", title: "")
     private let actions = WorkflowView.panel()
     private let arrangeButton = TextButton(symbol: "rectangle.3.group", title: "Organizar")
     private let fitButton = TextButton(symbol: "viewfinder", title: "Ver tudo")
@@ -132,9 +136,6 @@ final class WorkflowView: NSView {
         for b in [brainButton, localhostButton, arrangeButton, fitButton] { actions.addSubview(b) }
         more.action = { [weak self] in self?.showMore() }
         actions.addSubview(more)
-        pending.isHidden = true
-        pending.action = { [weak self] in self?.onPending?() }
-        addSubview(pending)
 
         // Zoom embaixo à esquerda: − 100% +.
         let minus = HeaderButton(symbol: "minus", label: "Diminuir zoom")
@@ -154,11 +155,12 @@ final class WorkflowView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Onde começam as ações do alto à direita (a barra de pedidos fica antes delas).
+    var actionsMinX: CGFloat { actions.frame.minX }
+
     override func layout() {
         super.layout()
-        pending.sizeToFit()
-        pending.frame = NSRect(x: 14, y: bounds.height - 46, width: pending.frame.width, height: 32)
-        let available = bounds.width - (pending.isHidden ? 28 : pending.frame.maxX + 24)
+        let available = bounds.width - 28
         let buttons = [brainButton, localhostButton, arrangeButton, fitButton]
         buttons.forEach { $0.sizeToFit() }
         let compact = buttons
@@ -350,7 +352,6 @@ final class WorkflowView: NSView {
             scheduleInitialFit()
         }
         updateTip()
-        updatePending()
         zoomChanged()
     }
 
@@ -384,22 +385,6 @@ final class WorkflowView: NSView {
             self.pendingFit = fit
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: fit)
         }
-    }
-
-    func updatePending() {
-        let sessions = host?.dots.flatMap(\.sessions) ?? []
-        let waiting = sessions.filter { $0.activity == .attention }.count
-        let ready = sessions.filter { $0.activity == .ready }.count
-        pending.isHidden = waiting + ready == 0
-        if waiting > 0 {
-            pending.title = waiting == 1 ? "1 precisa de você" : "\(waiting) precisam de você"
-            pending.tint = Theme.attention
-        } else {
-            pending.title = ready == 1 ? "1 sessão pronta" : "\(ready) sessões prontas"
-            pending.tint = Theme.ready
-        }
-        pending.toolTip = "Ir para a próxima sessão pendente (⇧⌘K)"
-        needsLayout = true
     }
 
     func updateTip() {
@@ -1217,7 +1202,6 @@ final class WorkflowCanvas: NSView {
 
     func activityChanged(_ s: Session) {
         card(for: s)?.applyActivity(animated: true)
-        workflow?.updatePending()
     }
 
     /// Uma sessão mandou mensagem para a outra: a ligação entre elas acende por um instante.
@@ -1645,6 +1629,8 @@ final class SessionCard: CanvasCard {
     /// Estado no cabeçalho: ponto + palavra; pronta e "precisa de você" pintam o cabeçalho com um fundo suave.
     private let stateDot = CALayer()
     private let stateLabel = NSTextField(labelWithString: "")
+    /// Pedido de permissão esperando: aceitar ali mesmo, sem entrar na sessão.
+    private let acceptButton = TextButton(symbol: nil, title: "Aceitar")
     private var accent = NSColor.white
     private var shownActivity: SessionActivity?
 
@@ -1687,6 +1673,13 @@ final class SessionCard: CanvasCard {
         stateLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         stateLabel.isHidden = true
         header.addSubview(stateLabel)
+        acceptButton.primary = true
+        acceptButton.isHidden = true
+        acceptButton.action = { [weak self] in
+            guard let self else { return }
+            self.canvas?.workflow?.host?.workflowAccept(self.session)
+        }
+        header.addSubview(acceptButton)
         chip.cornerRadius = Radius.chip
         chip.cornerCurve = .continuous
         header.layer?.addSublayer(chip)
@@ -1792,7 +1785,8 @@ final class SessionCard: CanvasCard {
         toolLabel.frame.origin = NSPoint(x: 31, y: (hh - toolLabel.frame.height) / 2)
         let hx = toolLabel.frame.maxX + 8
         stateLabel.sizeToFit()
-        let reserved = stateLabel.isHidden ? 0 : stateLabel.frame.width + 25
+        acceptButton.sizeToFit()
+        let reserved = (stateLabel.isHidden ? 0 : stateLabel.frame.width + 25) + (acceptButton.isHidden ? 0 : acceptButton.frame.width + 6)
         handleLabel.frame = NSRect(x: hx, y: (hh - handleLabel.frame.height) / 2,
                                    width: max(0, min(handleLabel.frame.width, w - hx - 124 - reserved)), height: handleLabel.frame.height)
         // Expandir fica no canto; fechar fica longe dele, para um não ser clicado no lugar do outro.
@@ -1809,6 +1803,11 @@ final class SessionCard: CanvasCard {
             stateLabel.sizeToFit()
             stateLabel.frame.origin = NSPoint(x: tx + 7 + 6, y: (hh - stateLabel.frame.height) / 2)
             tx = stateLabel.frame.maxX + 12
+        }
+        if !acceptButton.isHidden {
+            acceptButton.sizeToFit()
+            acceptButton.frame.origin = NSPoint(x: tx - 4, y: (hh - acceptButton.frame.height) / 2)
+            tx = acceptButton.frame.maxX + 10
         }
         titleLabel.sizeToFit()
         titleLabel.frame = NSRect(x: tx, y: (hh - titleLabel.frame.height) / 2,
@@ -1831,6 +1830,12 @@ final class SessionCard: CanvasCard {
     /// projeto + ponto aceso + "Pronta". Precisa de você: o mesmo em vermelho. Parada: nada.
     func applyActivity(animated: Bool) {
         let a = session.activity
+        let canAccept = session.canAccept
+        if acceptButton.isHidden == canAccept {
+            acceptButton.isHidden = !canAccept
+            if let r = session.request { acceptButton.toolTip = "Aceitar: \(r.toolName) \(r.command ?? r.path ?? r.url ?? "") (⌥⌘↩)" }
+            needsLayout = true
+        }
         guard a != shownActivity else { return }
         shownActivity = a
         let color: NSColor = a == .attention ? Self.attentionRed : accent

@@ -47,6 +47,8 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
     var onMessage: ((Session, String) -> Void)?
     /// O cliente fechou ou voltou (`clientRunning`).
     var onClientChange: ((Session) -> Void)?
+    /// O aceite automático aceitou este pedido sem diálogo.
+    var onAutoAccepted: ((Session, PermissionRequest) -> Void)?
     /// Um hook entregou no contexto da sessão estes avisos da caixa de entrada.
     var onInboxTaken: ((Session, [UUID]) -> Void)?
 
@@ -70,7 +72,7 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
                 // O Claude iniciado pelo shell pode terminar sem um hook Stop ou outro idle.
                 case "state=done": self.setActivity(.ready)
                 case "state=working", "state=running", "state=busy": self.setActivity(.working)
-                case "state=waiting", "state=blocked", "state=attention": self.setActivity(.attention)
+                case "state=waiting", "state=blocked", "state=attention": self.terminalAttention()
                 case "state=clear": self.setActivity(.idle)
                 default: break
                 }
@@ -85,7 +87,8 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
         self.picker = picker
         let cmd = Shell.sessionCommand(tool: tool, name: handle, port: bridge.name, conversation: conversation, picker: picker)
         SessionStatusWatcher.shared.register(self)
-        let env = Shell.environment() + ["DOT_STATUS_FILE=\(SessionStatus.file(for: statusID).path)"]
+        let env = Shell.environment() + ["DOT_STATUS_FILE=\(SessionStatus.file(for: statusID).path)",
+                                         "DOT_BIN=\(Bundle.main.executableURL!.path)", "DOT_PROJECT=\(directory.path)"]
         terminal.startProcess(executable: cmd.executable, args: cmd.args,
                               environment: env, execName: cmd.execName,
                               currentDirectory: directory.path)
@@ -225,8 +228,65 @@ final class Session: NSObject, LocalProcessTerminalViewDelegate {
             SessionStatus.log("\(handle): \(activity.rawValue) -> \(new.rawValue) (\(delay))\(persist ? " pelo Dot: \(reason)" : "")")
         }
         activity = new
+        activityChanges += 1
+        request = new == .attention && tool == .claude ? SessionStatus.request(for: statusID) : nil
         if persist && tool == .claude { SessionStatusWatcher.shared.write(new, for: statusID) }
         onActivity?(self)
+    }
+
+    // MARK: - Pedidos de permissão
+
+    private var activityChanges = 0
+    /// Quando o aceite automático aceitou um pedido desta sessão pela última vez.
+    var autoAcceptedAt = Date.distantPast
+
+    /// O aviso do terminal chega antes do hook. Com o aceite automático ligado, espera o hook decidir: o pedido aceito
+    /// sozinho não pisca "precisa de você". Sem resposta do hook (cliente aberto à mão), vira "precisa de você".
+    private func terminalAttention() {
+        guard tool == .claude, SessionStatus.autoAcceptOn else { setActivity(.attention); return }
+        let asked = Date().addingTimeInterval(-0.05)
+        let changes = activityChanges
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            // Qualquer mudança no meio (hook, Esc, Enter) já disse o que houve.
+            guard let self, !self.exited, self.activity != .attention, self.activityChanges == changes else { return }
+            let mtime = (try? SessionStatus.file(for: self.statusID).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if self.autoAcceptedAt >= asked || (mtime ?? .distantPast) >= asked { return }
+            self.setActivity(.attention)
+        }
+    }
+
+    /// Pedido de permissão na tela (gravado pelo hook), enquanto a sessão precisa do usuário.
+    private(set) var request: PermissionRequest?
+
+    /// O hook gravou (ou trocou) o pedido depois que o estado já era "precisa de você" (o aviso do terminal chega antes).
+    func refreshRequest() {
+        guard activity == .attention, tool == .claude else { return }
+        let new = SessionStatus.request(for: statusID)
+        guard new != request else { return }
+        request = new
+        onActivity?(self)
+    }
+
+    /// Um "sim" resolve: pedido de ferramenta, não pergunta nem plano.
+    var canAccept: Bool { !exited && request.map { !$0.isQuestion } == true }
+
+    /// Responde "Sim" no diálogo de permissão do Claude Code, como se o usuário apertasse 1. Só se o diálogo na tela
+    /// é o do pedido mostrado; senão devolve falso (quem chama leva o usuário até a sessão).
+    func acceptPermission() -> Bool {
+        guard canAccept, let request, Self.dialogShows(request, screen: terminal.screenText(maxLines: 40) ?? "") else { return false }
+        terminal.send(txt: "1")
+        setActivity(.working, persist: true, reason: "Aceitar")
+        return true
+    }
+
+    /// O diálogo de permissão do Claude Code ("Do you want…", "❯ 1. Yes") está na tela, com o comando ou arquivo pedido.
+    nonisolated static func dialogShows(_ request: PermissionRequest, screen: String) -> Bool {
+        let flat = screen.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard flat.contains("1. Yes"), flat.contains("Do you want") else { return false }
+        // Sem comando nem arquivo (ferramenta MCP): o nome da ação tem de estar no diálogo.
+        let summary = request.summary.isEmpty ? (request.tool.components(separatedBy: "__").last ?? request.tool) : request.summary
+        let wanted = summary.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return !wanted.isEmpty && flat.contains(String(wanted.prefix(24)))
     }
 
     /// O usuário viu a sessão (focou o cartão ou a janela voltou para ela): "pronta" vira "parada".

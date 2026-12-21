@@ -18,6 +18,11 @@ if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--dot-send" {
     exit(reply.isError ? 1 : 0)
 }
 
+// Hook PermissionRequest com o aceite automático ligado: imprime a decisão que aceita, ou nada.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--dot-permission" {
+    exit(PermissionPolicy.runHook(project: CommandLine.arguments[2]))
+}
+
 // Os mesmos pedidos do servidor MCP, para o cliente aberto à mão no shell da sessão.
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--dot-peers" {
     let reply = SessionBridge.send(.init(action: .peers), to: CommandLine.arguments[2])

@@ -90,6 +90,10 @@ enum MainMenu {
         sessions.addItem(withTitle: "Buscar sessões e ações…", action: #selector(MainWindowController.toggleSearch(_:)), keyEquivalent: "k")
         sessions.addItem(withTitle: "Ir para a próxima sessão pendente", action: #selector(MainWindowController.nextPending(_:)), keyEquivalent: "k")
             .keyEquivalentModifierMask = [.command, .shift]
+        sessions.addItem(withTitle: "Aceitar pedido de permissão", action: #selector(MainWindowController.acceptNextPermission(_:)), keyEquivalent: "\r")
+            .keyEquivalentModifierMask = [.command, .option]
+        sessions.addItem(withTitle: "Aceitar pedidos sozinho", action: #selector(MainWindowController.toggleAutoAccept(_:)), keyEquivalent: "a")
+            .keyEquivalentModifierMask = [.command, .option]
         sessions.addItem(.separator())
         sessions.addItem(withTitle: "Próxima sessão", action: #selector(MainWindowController.nextSession(_:)), keyEquivalent: "]")
             .keyEquivalentModifierMask = [.command, .shift]

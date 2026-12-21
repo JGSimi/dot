@@ -212,6 +212,23 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   ligação; `inbox` entrega a caixa de entrada das conexões. Nenhum hook avisa Esc: o Dot trata a tecla (monitor do `KeyRemapper`): Esc em trabalhando ou vermelho =
   parada; Enter no vermelho = trabalhando. "Pronta" vira "parada" quando o usuário foca a sessão ou aperta uma tecla
   nela. Sessão fechada apaga o arquivo; pastas de instâncias que já fecharam são apagadas ao abrir.
+- **Pedidos de permissão** (`PendingBar.swift`, `PermissionPolicy.swift`, pedido do João em 21/12/2026): o hook
+  `PermissionRequest` chama `estado.sh permission`, que grava o pedido (JSON do hook) em `<id>.req` ao lado do estado. Uma
+  barra no alto, no centro (canvas: na linha das ações; expandida: abaixo da barra de sessões; brain), mostra o próximo
+  pedido ("proj-1  Comando: npm test") com "Aceitar" (`⌥⌘↩`), "Ver" (`⇧⌘K`) e "Aceitar sozinho" (`⌥⌘A`); o cartão em
+  "Precisa de você" ganha "Aceitar" no cabeçalho. Substitui o antigo botão do canto do canvas, que só levava à sessão.
+  Aceitar manda "1" ao terminal, só se o diálogo ("Do you want…", "1. Yes") com o comando pedido estiver na tela; senão
+  leva até a sessão. Pergunta (`AskUserQuestion`) e plano (`ExitPlanMode`) não têm "Aceitar".
+  - **Aceitar sozinho**: começa desligado a cada abertura. Ligado, o Dot grava `aceitar.auto` na pasta `<pid>` dele; o hook
+    então chama o próprio executável (`Dot --dot-permission <pasta do projeto>`, com `DOT_BIN` e `DOT_PROJECT` no ambiente
+    da sessão) antes do diálogo. `PermissionPolicy` aceita (saída `decision.behavior = allow`) ou não diz nada, e o diálogo
+    aparece. Nunca recusa. Pergunta: apagar, git que descarta ou envia, publicar e implantar, nuvem e GitHub fora de
+    leitura, banco, `sudo`, `kill`, sistema, código escrito na hora (`python -c`, `node -e`, heredoc), dados para fora,
+    segredos, arquivo fora do projeto (ou em `.claude/settings*`, `.mcp.json`, `.github/workflows`), MCP de fora que não
+    seja leitura, ferramenta desconhecida e o modo plano. No modo auto do Claude Code, decide também o que o classificador
+    dele deixou para o usuário, com as mesmas regras (pedido do João). Só Claude: o Codex não tem esses hooks.
+    Aceito sozinho deixa `<id>.auto-<pid>` para a barra mostrar "Último aceito". O aviso do terminal (OSC 7501) chega
+    antes do hook: com o modo ligado, o "precisa de você" dele espera 1,2 s e só vale se nada mudou nesse meio.
 - **Navegador** (`LocalhostView.swift`, `⌘L` ou botão do globo acima do brain): painel à direita (no lugar da
   pré-visualização) que lista os servidores locais ativos (`lsof` das portas em escuta do usuário + um GET para só
   ficar quem responde uma página HTML sem erro, um por processo e um por página; a pasta do processo diz de qual
@@ -281,6 +298,9 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   `--links-file <arquivo>` salva e restaura conexões num arquivo à parte;
   `--zoom-check <zoom>` põe o canvas no zoom e registra (no `--status-log`) a escala em que cada terminal desenha;
   `--blurry-zoom` desliga o desenho no tamanho do zoom (para comparar);
+  `--test-accept` pede um `touch` e aceita pelo botão, liga o aceite automático e pede outro (aceito sem diálogo) e um
+  `rm` (que tem de perguntar; aperta Esc), registrando no `--status-log`; `--test-ask` deixa um pedido parado na tela
+  (para ver a barra); `--auto-accept` abre com o aceite automático ligado; nas duas, a pasta de teste precisa de `.claude/settings.json` com `"defaultMode": "default"`;
   `--test-states` manda pedidos reais às 3 primeiras sessões (trabalhando, pronta, pergunta) e aceita o diálogo de
   confiança de pastas de teste; `--test-esc` aperta Esc na 3ª após 40 s; `--status-log <arquivo>` registra cada mudança
   de estado com o atraso desde o hook; `--snapshots <pasta>` salva um PNG a cada 0,5 s; `--dump-screens <pasta>` grava o
@@ -328,5 +348,6 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - `Sources/Dot/DotSky.swift`, `MeteorTrail.swift`, `DotSkyView.swift`: céu de pontos, meteoro do mouse, desenho. O primeiro só usa Foundation, porque o script do ícone o inclui.
 - `Sources/Dot/SleepView.swift`: sessão fechada e guardada, por cima do terminal.
 - `Sources/Dot/SessionStatus.swift`: hooks, script e vigia do estado das sessões (barra do cartão no canvas).
+- `Sources/Dot/PermissionPolicy.swift`: o que o aceite automático aceita sozinho; `PendingBar.swift`: barra de pedidos.
 - `Sources/Dot/Shell.swift`: comando e ambiente da sessão.
 - `Sources/Dot/Theme.swift`, `MainMenu.swift`, `KeyRemapper.swift`, `Settings.swift`.

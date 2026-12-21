@@ -71,6 +71,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private let persistLinks = !Settings.isEphemeral || MainWindowController.linksFile != nil
     private lazy var linkStore = persistLinks ? LinkStore.load(from: Self.linksFile ?? LinkStore.defaultURL) : LinkStore()
     private let hud = SwitchHUD()
+    /// Pedidos de permissão e sessões que esperam, no alto e no centro (`PendingBar`).
+    private let pendingBar = PendingBar()
+    /// Aceite automático: começa desligado a cada abertura do Dot.
+    private var autoAccept = false
+    private var lastAutoAccepted: String?
     private let emptyState = EmptyStateView()
     private var previewWidth = Settings.previewWidth
     private static let minTerminalWidth: CGFloat = 360
@@ -164,6 +169,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         hud.frame = content.bounds
         hud.autoresizingMask = [.width, .height]
         content.addSubview(hud)
+        pendingBar.onAccept = { [weak self] s in self?.accept(s) }
+        pendingBar.onShow = { [weak self] s in self?.jump(to: s) }
+        pendingBar.onToggleAuto = { [weak self] in self?.toggleAutoAccept(nil) }
+        pendingBar.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
+        content.addSubview(pendingBar, positioned: .above, relativeTo: hud)
+        SessionStatus.setAutoAccept(false)
         emptyState.frame = content.bounds
         emptyState.autoresizingMask = [.width, .height]
         emptyState.isHidden = true
@@ -304,7 +315,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                 }
             }
         }
-        if args.contains("--test-states") || args.contains("--test-workflow") || args.contains("--test-links") || args.contains("--test-delivery") || args.contains("--test-pins") {
+        if args.contains("--test-states") || args.contains("--test-accept") || args.contains("--test-ask") || args.contains("--test-workflow") || args.contains("--test-links") || args.contains("--test-delivery") || args.contains("--test-pins") {
             // Pastas de teste: aceita o diálogo de confiança (seta em "Yes": Enter; senão, desce a seta).
             Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -399,6 +410,46 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                                "Teste do Dot: responda só OK.",
                                "Teste do Dot: use a ferramenta AskUserQuestion para me perguntar se prefiro chá ou café."]
                 for (s, p) in zip(ss, prompts) { self.enqueueNotice(p, to: s) }
+            }
+        }
+        if args.contains("--auto-accept") {  // depuração: abre com o aceite automático ligado
+            DispatchQueue.main.async { [weak self] in self?.toggleAutoAccept(nil) }
+        }
+        if args.contains("--test-ask") {  // depuração: deixa um pedido de permissão parado na tela (para ver a barra e o cartão)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                guard let self, let s = self.dots.first?.sessions.first else { return }
+                self.enqueueNotice("Teste do Dot: rode exatamente este comando com a ferramenta Bash e nada mais: touch teste-pedido.txt", to: s)
+            }
+        }
+        if args.contains("--test-accept") {  // depuração: pedido aceito pelo botão, aceito sozinho e perigoso que pergunta
+            let steps: [(TimeInterval, String, Bool)] = [
+                (10, "Teste do Dot: rode exatamente este comando com a ferramenta Bash e nada mais: touch teste-botao.txt", false),
+                (60, "Teste do Dot: rode exatamente este comando com a ferramenta Bash e nada mais: touch teste-auto.txt", true),
+                (110, "Teste do Dot: rode exatamente este comando com a ferramenta Bash e nada mais: rm teste-auto.txt", true),
+            ]
+            for (delay, prompt, auto) in steps {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, let s = self.dots.first?.sessions.first else { return }
+                    if auto != self.autoAccept { self.toggleAutoAccept(nil) }
+                    SessionStatus.log("teste: pede (\(auto ? "aceite automático" : "botão")): \(prompt)")
+                    self.enqueueNotice(prompt, to: s)
+                }
+            }
+            var accepted = false
+            Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let s = self.dots.first?.sessions.first, s.activity == .attention else { return }
+                    let screen = s.terminal.screenText(maxLines: 14) ?? ""
+                    if !accepted, s.canAccept, !self.autoAccept {
+                        accepted = true
+                        SessionStatus.log("teste: pedido \(s.request.map { "\($0.tool) \($0.mode ?? "-") \($0.summary)" } ?? "-")\n\(screen)")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.acceptNextPermission(nil) }
+                    } else if self.autoAccept, s.request != nil {
+                        SessionStatus.log("teste: perguntou com aceite automático \(s.request.map { "\($0.tool) \($0.mode ?? "-") \($0.summary)" } ?? "-")\n\(screen)")
+                        s.terminal.send(txt: "\u{1b}")
+                        s.setActivity(.idle, persist: true, reason: "teste Esc")
+                    }
+                }
             }
         }
         if args.contains("--test-pins") {  // depuração (com --store): fixa, fecha, reabre e encerra o app; a próxima abertura confere
@@ -722,6 +773,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         s.onExit = { [weak self] s in self?.retire(s) }
         s.onWake = { [weak self] s, fresh in self?.wake(s, fresh: fresh) }
         s.onInboxTaken = { [weak self] s, ids in self?.inboxTaken(s, ids) }
+        s.onAutoAccepted = { [weak self] s, r in
+            guard let self else { return }
+            let what = r.summary.isEmpty ? r.toolName : r.summary
+            self.lastAutoAccepted = "\(what) em \(s.handle)"
+            SessionStatus.log("\(s.handle): aceito sozinho: \(r.tool) \(what)")
+            self.updatePendingBar()
+        }
         // Cliente fechado: novas mensagens são recusadas com o motivo. A fila fica: se for só o editor do prompt
         // (Ctrl+G), o mesmo cliente volta e recebe; se outro cliente abrir, `onIdentity` desconecta e descarta.
         s.onClientChange = { [weak self] _ in
@@ -733,6 +791,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             // Terminou ou parou: o que estava na fila pode entrar agora.
             if !s.pendingNotices.isEmpty { self.deliverNotices() }
             self.workflow?.canvas.activityChanged(s)
+            self.updatePendingBar()
             self.sessionBar.titleChanged(s)
             self.sidebar.reload(dots: self.dots, current: self.currentDot)
             self.updateSearch()
@@ -892,6 +951,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         return s
     }
 
+    func workflowAccept(_ session: Session) { accept(session) }
+
     func workflowTogglePin(_ session: Session) {
         session.pinned.toggle()
         refresh()
@@ -961,6 +1022,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         Brain.ensureProjectNotes(dots.filter { !$0.isGlobal }.map { ($0.name, $0.directory.path) })
         workflow?.reload()
+        updatePendingBar()
         if explorerVisible, let d = currentDot { explorer.show(tree: d.tree, title: d.name) }
         if let d = currentDot {
             window?.title = d.name
@@ -1047,6 +1109,71 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
     }
 
+    // MARK: - Pedidos de permissão
+
+    /// Barra do alto: o próximo pedido, com "Aceitar" e "Ver". No canvas fica na altura das ações; com a sessão
+    /// expandida, logo abaixo da barra de sessões.
+    func updatePendingBar() {
+        pendingBar.update(sessions: dots.flatMap(\.sessions), current: currentSession, canvas: isWorkflow && !isBrain,
+                          autoAccept: autoAccept, lastAuto: lastAutoAccepted)
+        layoutPendingBar()
+    }
+
+    private func layoutPendingBar() {
+        guard !pendingBar.isHidden else { return }
+        let b = content.bounds
+        let h = PendingBar.height
+        guard let workflow, !isBrain else {
+            // Sessão expandida: no centro, logo abaixo da barra de sessões. Brain: abaixo da busca e de "Criar nota".
+            let width = pendingBar.fittingWidth(limit: min(640, b.width - 28))
+            let top = isBrain ? b.height - 56 : b.height - SessionBarView.height - 8
+            pendingBar.frame = NSRect(x: ((b.width - width) / 2).rounded(), y: top - h, width: width, height: h)
+            return
+        }
+        // Canvas: na linha das ações do alto, no centro da janela se couber, senão no espaço livre antes delas.
+        workflow.layoutSubtreeIfNeeded()
+        let right = workflow.actionsMinX - 10
+        let width = pendingBar.fittingWidth(limit: min(640, right - 14))
+        var x = ((b.width - width) / 2).rounded()
+        if x + width > right { x = max(14, ((14 + right - width) / 2).rounded()) }
+        if width < 300 {  // janela estreita: desce uma linha, no centro
+            let w = pendingBar.fittingWidth(limit: b.width - 28)
+            pendingBar.frame = NSRect(x: ((b.width - w) / 2).rounded(), y: b.height - 12 - h - 44, width: w, height: h)
+            return
+        }
+        pendingBar.frame = NSRect(x: x, y: b.height - 12 - h, width: width, height: h)
+    }
+
+    /// Aceita o pedido de permissão da sessão (a tecla "1" no diálogo do Claude Code).
+    func accept(_ session: Session) {
+        guard session.canAccept else { NSSound.beep(); return }
+        SessionStatus.log("\(session.handle): aceito pelo botão: \(session.request?.tool ?? "") \(session.request?.summary ?? "")")
+        if !session.acceptPermission() {
+            // O diálogo na tela não é o do pedido (ou ainda não apareceu): melhor o usuário ver antes de aceitar.
+            SessionStatus.log("\(session.handle): diálogo não bate com o pedido; leva até a sessão")
+            jump(to: session)
+        }
+        updatePendingBar()
+    }
+
+    /// ⌥⌘↩: aceita o pedido da sessão atual ou, sem pedido nela, o próximo da lista.
+    @objc func acceptNextPermission(_ sender: Any?) {
+        let all = dots.flatMap(\.sessions)
+        guard let s = [currentSession].compactMap({ $0 }).first(where: \.canAccept) ?? all.first(where: \.canAccept) else {
+            NSSound.beep(); return
+        }
+        accept(s)
+    }
+
+    /// Liga ou desliga o aceite automático (só desta instância do Dot; o hook olha a bandeira na pasta dela).
+    @objc func toggleAutoAccept(_ sender: Any?) {
+        autoAccept.toggle()
+        SessionStatus.setAutoAccept(autoAccept)
+        if !autoAccept { lastAutoAccepted = nil }
+        SessionStatus.log("aceite automático \(autoAccept ? "ligado" : "desligado")")
+        updatePendingBar()
+    }
+
     @objc func nextPending(_ sender: Any?) {
         let all = dots.flatMap(\.sessions)
         let start = currentSession.flatMap { all.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
@@ -1096,6 +1223,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case #selector(togglePinnedSession(_:)):
             item.title = currentSession?.pinned == true ? "Desafixar sessão" : "Fixar sessão"
             return currentSession != nil
+        case #selector(toggleAutoAccept(_:)):
+            item.state = autoAccept ? .on : .off
+            return true
+        case #selector(acceptNextPermission(_:)):
+            return dots.contains { $0.sessions.contains(where: \.canAccept) }
         case #selector(togglePinnedDot(_:)):
             item.title = currentDot?.pinned == true ? "Desafixar dot" : "Fixar dot"
             return currentDot != nil
@@ -1198,6 +1330,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             localhost.frame = lFrame
             done()
         }
+        layoutPendingBar()
     }
 
     // MARK: - Localhost
@@ -1441,7 +1574,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if let savedViewport, currentSession === expandedSession { w.initialViewport = savedViewport }
         savedViewport = nil
         expandedSession = nil
-        w.onPending = { [weak self] in self?.nextPending(nil) }
         content.addSubview(w, positioned: .below, relativeTo: hud)
         workflow = w
         sessionBar.isHidden = true

@@ -28,6 +28,30 @@ enum SessionStatus {
 
     static func file(for id: String) -> URL { directory.appendingPathComponent(id) }
 
+    // MARK: Pedidos de permissão
+
+    /// Pedido de permissão que a sessão está esperando (gravado pelo hook `permission`), se houver.
+    static func request(for id: String) -> PermissionRequest? {
+        (try? Data(contentsOf: file(for: id).appendingPathExtension("req"))).flatMap(PermissionRequest.init(json:))
+    }
+
+    static func clearRequest(for id: String) {
+        try? FileManager.default.removeItem(at: file(for: id).appendingPathExtension("req"))
+    }
+
+    /// Bandeira do aceite automático, na pasta desta instância: o hook só aceita sozinho com ela.
+    /// Com ponto no nome, a varredura da pasta não a confunde com uma sessão.
+    static let autoAcceptFlag = directory.appendingPathComponent("aceitar.auto")
+
+    /// Ligado nesta instância (espelho da bandeira, sem ler o disco).
+    @MainActor static private(set) var autoAcceptOn = false
+
+    @MainActor static func setAutoAccept(_ on: Bool) {
+        autoAcceptOn = on
+        if on { FileManager.default.createFile(atPath: autoAcceptFlag.path, contents: Data()) }
+        else { try? FileManager.default.removeItem(at: autoAcceptFlag) }
+    }
+
     /// Depuração: `--status-log <arquivo>` registra cada mudança de estado com o atraso desde o hook.
     static let debugLog: URL? = {
         let args = CommandLine.arguments
@@ -72,14 +96,34 @@ enum SessionStatus {
             # Só o destinatário: o texto da mensagem não sai do Claude Code.
             to=$(sed 's/.*"tool_input"://' | grep -o '"to": *"[^"]*"' | head -n 1 | sed 's/.*"\\([^"]*\\)"$/\\1/')
             [ -n "$to" ] && printf '%s' "$to" > "$f.msg.$$" && mv -f "$f.msg.$$" "$f.msg-$$" ;;
+          permission)
+            # Pedido de permissão. Com o aceite automático ligado (só nesta instância do Dot), o Dot decide antes do
+            # diálogo: aceita o que não é perigoso e não diz nada no resto (o diálogo aparece). Nunca recusa.
+            in=$(cat)
+            d=$(dirname "$f")
+            if [ -e "$d/aceitar.auto" ] && [ -x "$DOT_BIN" ] && [ -n "$DOT_PROJECT" ]; then
+              out=$(printf '%s' "$in" | "$DOT_BIN" --dot-permission "$DOT_PROJECT" 2>/dev/null)
+              if [ -n "$out" ]; then
+                printf '%s\n' "$out"
+                printf '%s' "$in" > "$f.auto.$$" && mv -f "$f.auto.$$" "$f.auto-$$"
+                exit 0
+              fi
+            fi
+            # O pedido fica ao lado do estado: o Dot mostra o que é e oferece "Aceitar".
+            printf '%s' "$in" > "$f.req.$$" && mv -f "$f.req.$$" "$f.req"
+            printf attention > "$f.$$" && mv -f "$f.$$" "$f" ;;
           end)
-            cat >/dev/null; rm -f "$f" ;;
+            cat >/dev/null; rm -f "$f" "$f.req" ;;
           waiting)
             # Aviso de que o prompt está parado há um tempo: só vale se ninguém disse que terminou.
             cat >/dev/null
             [ "$(cat "$f" 2>/dev/null)" = working ] && printf ready > "$f.$$" && mv -f "$f.$$" "$f" ;;
+          attention)
+            # Aviso de permissão que chega depois do pedido: o pedido continua valendo.
+            cat >/dev/null; printf attention > "$f.$$" && mv -f "$f.$$" "$f" ;;
           *)
-            cat >/dev/null; printf '%s' "$1" > "$f.$$" && mv -f "$f.$$" "$f" ;;
+            # Qualquer outro estado: o pedido de permissão já foi respondido.
+            cat >/dev/null; rm -f "$f.req"; printf '%s' "$1" > "$f.$$" && mv -f "$f.$$" "$f" ;;
         esac
         exit 0
 
@@ -119,7 +163,8 @@ enum SessionStatus {
             "PostToolUse": run("working", matcher: "*") + run("message", matcher: "SendMessage") + run("inbox PostToolUse", matcher: "*"),
             "PostToolUseFailure": run("working", matcher: "*") + run("inbox PostToolUseFailure", matcher: "*"),
             // Dispara na hora em que o diálogo aparece (no modo auto, só quando o usuário precisa decidir).
-            "PermissionRequest": run("attention", matcher: "*"),
+            // Com o aceite automático, o Dot decide aqui; o resto vira "precisa de você" com o pedido ao lado.
+            "PermissionRequest": run("permission", matcher: "*"),
             "Notification": run("attention", matcher: "permission_prompt|elicitation_dialog") + run("waiting", matcher: "idle_prompt"),
             "Stop": run("ready"),
             "StopFailure": run("attention"),
@@ -160,6 +205,7 @@ final class SessionStatusWatcher {
         sessions[s.statusID] = nil
         known[s.statusID] = nil
         try? FileManager.default.removeItem(at: SessionStatus.file(for: s.statusID))
+        SessionStatus.clearRequest(for: s.statusID)
         SessionInbox.remove(s.statusID)
         writeHandles()
     }
@@ -190,6 +236,17 @@ final class SessionStatusWatcher {
                 if !ids.isEmpty, let s = sessions[id]?.session { s.onInboxTaken?(s, ids) }
                 continue
             }
+            if let r = name.range(of: ".auto-") {
+                // O aceite automático respondeu um pedido sem diálogo: o pedido, para mostrar o que foi aceito.
+                let id = String(name[..<r.lowerBound])
+                let request = (try? Data(contentsOf: url)).flatMap(PermissionRequest.init(json:))
+                try? fm.removeItem(at: url)
+                if let s = sessions[id]?.session {
+                    s.autoAcceptedAt = Date()
+                    if let request { s.onAutoAccepted?(s, request) }
+                }
+                continue
+            }
             if let r = name.range(of: ".msg-") {
                 // Mensagem para outra sessão: um arquivo por envio, lido e apagado.
                 let id = String(name[..<r.lowerBound])
@@ -208,6 +265,7 @@ final class SessionStatusWatcher {
             guard s.tool == .claude else { continue }
             seen.insert(name)
             if known[name] != state { known[name] = state; s.setActivity(state) }
+            if state == .attention { s.refreshRequest() }
         }
         for id in known.keys where !seen.contains(id) {
             known[id] = nil
@@ -219,6 +277,7 @@ final class SessionStatusWatcher {
     func write(_ state: SessionActivity, for id: String) {
         guard sessions[id] != nil else { return }
         let url = SessionStatus.file(for: id)
+        if state != .attention { SessionStatus.clearRequest(for: id) }
         if state == .idle {
             try? FileManager.default.removeItem(at: url)
             known[id] = nil
