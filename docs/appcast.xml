@@ -4,15 +4,16 @@
     <title>Dot</title>
     <link>https://jgsimi.github.io/dot/appcast.xml</link>
     <item>
-      <title>Dot 0.8.0</title>
-      <pubDate>Mon, 21 Dec 2026 15:32:42 +0000</pubDate>
-      <sparkle:version>55</sparkle:version>
-      <sparkle:shortVersionString>0.8.0</sparkle:shortVersionString>
+      <title>Dot 0.9.0</title>
+      <pubDate>Tue, 22 Dec 2026 02:23:45 +0000</pubDate>
+      <sparkle:version>59</sparkle:version>
+      <sparkle:shortVersionString>0.9.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[- O botão Organizar distribui os projetos em linhas conforme o tamanho da janela e mantém juntas as sessões de cada projeto.
-- O navegador integrado (⌘L) agora abre sites além dos servidores locais. No canvas, use Abrir página para digitar um endereço.
-- Claude e Codex podem mostrar páginas e artefatos com dot_preview, em cartões no canvas ou ao lado da sessão expandida.]]></description>
-      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.8.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="8lJNPT3N9N5Xs+mHglTHYKGC6dxHZwoGYQZYOkzlRYR7ipuvHUpVOf1r63oZy+ZPPAFHqxHy5q8M8jy9DTymCg==" length="7900820" />
+      <description sparkle:format="plain-text"><![CDATA[- Claude e Codex podem criar novas estrelas na Brain, uma por assunto, com nome acentuado, e guardar e buscar memórias com ferramentas próprias.
+- A galáxia da Brain cresce em anéis e a legenda rola, para caber um universo de estrelas.
+- No canvas, Ver Brain mostra a Brain ao lado das sessões, atualizada em tempo real.
+- Pedidos de permissão aparecem numa barra no alto e no cartão da sessão, com Aceitar (⌥⌘↩). Aceitar sozinho (⌥⌘A) libera o que é seguro e continua perguntando o resto.]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.9.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="joEH13IPlXWwLlWiOpXlkiyAjCjthRe0LKHT4FFruVZoPu7dElkC1Haz/l+ixJr7fbpwFrJu3W09z5NFIcjfCg==" length="8113343" />
     </item>
   </channel>
 </rss>
