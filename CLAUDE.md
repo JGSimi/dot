@@ -100,7 +100,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   volta do cursor.
 - Janela sem barra de título; tudo fica na lateral fina (46px, `SidebarView`): semáforos verticais desenhados
   à mão (os nativos ficam escondidos), um ícone por dot, `+` (abrir ou criar projeto, sessão sem projeto) e, no rodapé, os anéis de uso do plano,
-  localhost, brain e arquivos.
+  localhost, brain, lousa e arquivos.
 - **Uso do plano** (`Usage.swift`, `UsageView.swift`): um anel de 20 pontos por ferramenta encontrada na máquina (Claude Code,
   Codex), acima do globo. Os pontos acesos e o número são a janela de limite mais perto do fim (5 h ou semana); passar o mouse
   diz qual é e quando renova; clicar abre o painel com todas as janelas. Sem credencial e sem rede.
@@ -151,7 +151,7 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   entra com esmaecimento curto. Atalho para sessão/dot inexistente toca o som de erro.
 - Atalhos (modelo de abas do navegador / espaços do Arc): `⌘T` nova sessão, `⌘W` fecha a sessão,
   `⌘1…9` vai para a sessão, `⇧⌘[ / ⇧⌘]` sessão anterior/próxima; `⌥⌘T` sessão sem projeto (`⌥⇧⌘T` com Codex); `⌘N` (ou `⌘O`) abrir projeto, `⇧⌘N` criar projeto, `⌃1…9` vai para o
-  dot, `⇧⌘W` fecha o dot; `⌘B` arquivos, `⌘L` navegador, `⌥⌘W` fecha o arquivo. Segurar `⌘` ou `⌃` mostra os nomes e
+  dot, `⇧⌘W` fecha o dot; `⌘B` arquivos, `⌘L` navegador, `⌘J` brain, `⌘D` lousa, `⌥⌘W` fecha o arquivo. Segurar `⌘` ou `⌃` mostra os nomes e
   atalhos dos dots. ⌘1…9 e ⌃1…9 são tratados por código de tecla no monitor da janela.
 - **Modo workflow** (`WorkflowView.swift`), a vista padrão: o app abre no canvas. O botão de expandir no cabeçalho
   do cartão (ou `⌘E`) deixa a sessão na janela toda, com a barra de sessões; o botão do canto direito da barra
@@ -266,6 +266,20 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   pinta num `IOSurface`. 12 quadros por segundo parado, 60 ao mexer; para fora da vista e com "Reduzir movimento". Uma nota
   nova não tira as outras da órbita. Para ver sem abrir o app: `DOT_RENDER=<pasta> swift test --filter testRenderBrain`.
   Atualiza sozinho via FSEvents quando uma sessão grava. Cada dot aberto ganha `projetos/<nome>.md` se faltar.
+- **Lousa** (`BoardView.swift`, `BoardBackdrop.swift`, `BoardCanvas.swift`, `⌘D` ou botão do quadro abaixo do brain, pedido do João em
+  23/12/2026): uma lousa só, na área toda, para rabiscar. Entra e sai como o brain, e os dois nunca ficam abertos juntos
+  (`isCovered`, `uncover`). `⌘W` fecha a lousa, não a sessão; `⌘+`, `⌘−` e `⌘0` dão zoom nela. Sessão que acaba ou abre uma
+  página sozinha não tira ninguém da lousa. A vista vive enquanto o app roda: ferramenta, câmera e desfazer ficam ao sair e voltar.
+  - Barra embaixo (caneta `P`, marca-texto `M`, borracha `E`, selecionar `V`, 6 cores, 3 espessuras `[ ]`, desfazer, refazer), em duas
+    ou três linhas na janela estreita; no canto do alto, zoom, "Ver tudo" (`0`) e "⋯" com copiar, exportar PNG e limpar. Durante o traço
+    as barras esmaecem e o mouse passa por elas. `[` e `]` andam por 9 espessuras (`BoardCanvas.widths`): acende o botão mais
+    próximo, com o ponto do tamanho escolhido. Todo clique na barra devolve o teclado ao papel. "Ver tudo" enquadra no que as
+    barras e os painéis deixam livre (`canvas.insets`).
+  - Tinta (`BoardCanvas` e os `Board*` de baixo): pontos guardados em coordenadas da lousa, pintados em telhas (`BoardInkSurface`).
+    Parar a mão no fim do traço da caneta endireita linha e forma. Espaço + arrastar move; dois dedos movem, pinça ou ⌘+rolagem dá zoom.
+  - Fundo próprio (`BoardChart`, conta pura da câmera): carta celeste a giz, com papel de pontos, órbitas e planetas em cinza. Move e
+    dá zoom junto com o papel; não tem relógio, só pinta quando a câmera ou o tamanho mudam.
+  - Salva em `~/Library/Application Support/Dot/lousa.json`. Instância de teste não lê nem grava esse arquivo (só com `--board-file`).
 - Teclado no canvas: `⌃⇥`, clique no fundo ou `⌥⌘E` solta a sessão em foco (sem foco, `⌃⇥`/`⌃⇧⇥` andam como Tab); setas/Tab escolhem o cartão (anel tracejado),
   Return entra, `+`/`−` zoom, `0` mostra tudo. No brain, setas andam entre notas, Return abre, `+`/`−` zoom e `0` mostra tudo.
 - Sem nenhum dot (fechou a última sessão), a janela fica com a tela vazia: "Abrir projeto" e reabrir o último.
@@ -339,6 +353,9 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - `Sources/Dot/Brain.swift`, `BrainView.swift`: pasta do brain e leitura das notas; tela, legenda, editor.
 - `Sources/Dot/BrainGalaxy.swift`, `BrainGraphView.swift`, `GalaxyBitmap.swift`: a galáxia (conta e quadro em pontos); câmera,
   nomes, mouse e teclado; pintura.
+- `Sources/Dot/BoardView.swift`: tela da lousa, barras e arquivo salvo. `BoardBackdrop.swift`: fundo (conta e pintura).
+  `BoardCanvas.swift`: superfície de desenho (gestos, seleção, desfazer, teclado). `BoardCamera.swift`, `BoardInkPen.swift` (suaviza),
+  `BoardInkShape.swift` (endireita), `BoardStroke.swift` (contorno), `BoardInkSurface.swift` (pintura) e `BoardFile.swift` (disco).
 - `Sources/Dot/SessionBarView.swift`: barra de sessões, pílulas e aviso de troca.
 - `Sources/Dot/FileContentView.swift`: o arquivo aberto (editor, visualizações, vigia do disco, conflito), usado por
   `FileCard.swift` (cartão) e `PreviewView.swift` (painel). `TextFile.swift`: ler e gravar sem estragar; `MarkdownStyle.swift`.

@@ -1,6 +1,6 @@
 import AppKit
 
-/// Barra no alto, no centro da janela (canvas, sessão expandida e brain): o próximo pedido de permissão com
+/// Barra no alto, no centro da janela (canvas, sessão expandida, brain e lousa): o próximo pedido de permissão com
 /// "Aceitar" e "Ver", sessões que precisam de você ou terminaram, e o aceite automático.
 /// Substitui o antigo botão do canto do canvas, que só levava até a sessão.
 @MainActor

@@ -91,6 +91,70 @@ struct DotPattern: Equatable {
         "oo.o.o.oo",
         ".ooo.ooo.",
         "..oo.oo.."])
+    /// Quadro no cavalete, com um rabisco.
+    static let board = DotPattern(lines: [
+        "ooooooooo",
+        "o.......o",
+        "o..o....o",
+        "o.o.o.o.o",
+        "o....o..o",
+        "o.......o",
+        "ooooooooo",
+        "..o...o..",
+        ".o.....o."])
+
+    // Ferramentas da lousa, 9 × 9.
+    static let pen = DotPattern(lines: [
+        "......oo.",
+        ".....oooo",
+        "....o.ooo",
+        "...o...o.",
+        "..o...o..",
+        ".o...o...",
+        "o...o....",
+        "o..o.....",
+        "ooo......"])
+    static let marker = DotPattern(lines: [
+        ".....oo..",
+        "....oooo.",
+        "...ooooo.",
+        "..ooooo..",
+        "..oooo...",
+        ".o.oo....",
+        "ooo......",
+        ".........",
+        "ooooooooo"])
+    static let eraser = DotPattern(lines: [
+        ".....oo..",
+        "....o..o.",
+        "...o....o",
+        "..oo...o.",
+        ".oooo.o..",
+        "oooooo...",
+        ".oooo....",
+        "..oo.....",
+        "........."])
+    static let pointer = DotPattern(lines: [
+        ".oo......",
+        ".ooo.....",
+        ".oooo....",
+        ".ooooo...",
+        ".oooooo..",
+        ".ooooooo.",
+        ".oooo....",
+        ".o..oo...",
+        "....oo..."])
+    static let undo = DotPattern(lines: [
+        "...o.....",
+        "..oo.....",
+        ".oooooo..",
+        "..oo...o.",
+        "...o....o",
+        "........o",
+        ".......o.",
+        "...oooo..",
+        "........."])
+    static let redo = DotPattern(lines: undo.lines.map { String($0.reversed()) })
     static let folder = DotPattern(lines: [
         ".........",
         ".ooo.....",
@@ -133,7 +197,7 @@ extension DotPattern {
         "clock.arrow.circlepath": .init(lines: ["..ooo..", ".o.o.o.", "o..o..o", "o..oo.o", "o.....o", ".o...o.", "..ooo.."]),
         "at": .init(lines: [".ooooo.", "o.....o", "o.ooo.o", "o.o.o.o", "o.oooo.", "o......", ".oooo.."]),
         "terminal": .init(lines: ["o......", ".o.....", "..o....", ".o.....", "o......", "...oooo"]),
-        "magnifyingglass": search, "globe": globe, "brain": brain,
+        "magnifyingglass": search, "globe": globe, "brain": brain, "scribble": board,
     ]
     /// O canvas: cartões lado a lado.
     private static let cards = DotPattern(lines: ["ooo.ooo", "ooo.ooo", "ooo.ooo", ".......", "ooo.ooo", "ooo.ooo", "ooo.ooo"])

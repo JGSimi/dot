@@ -16,7 +16,7 @@ extension SessionActivity {
 struct SearchResult {
     enum Destination: Hashable {
         case session(String)
-        case newDot, createProject, globalClaude, globalCodex, claude, codex, resumeClaude, resumeCodex, explorer, brain, localhost, canvas, finder
+        case newDot, createProject, globalClaude, globalCodex, claude, codex, resumeClaude, resumeCodex, explorer, brain, board, localhost, canvas, finder
     }
 
     let destination: Destination
@@ -42,7 +42,7 @@ struct SearchResult {
         }
     }
 
-    @MainActor static func items(dots: [Dot], current: Session?, canvas: Bool, brain: Bool,
+    @MainActor static func items(dots: [Dot], current: Session?, canvas: Bool, brain: Bool, board: Bool = false,
                                  explorer: Bool, localhost: Bool) -> [Self] {
         var sessions = dots.flatMap { dot in
             dot.sessions.map { session in
@@ -69,7 +69,8 @@ struct SearchResult {
             Self(destination: .createProject, title: "Criar projeto", symbol: "plus.rectangle.on.folder", shortcut: "⇧⌘N", keywords: "novo dot pasta"),
             Self(destination: .globalClaude, title: "Nova sessão sem projeto com Claude", symbol: "house", shortcut: "⌥⌘T", keywords: "global"),
             Self(destination: .globalCodex, title: "Nova sessão sem projeto com Codex", symbol: "house", shortcut: "⌥⇧⌘T", keywords: "global"),
-            Self(destination: .brain, title: brain ? "Fechar Brain" : "Abrir Brain", symbol: "brain", shortcut: "⌘J", keywords: "notas memória")
+            Self(destination: .brain, title: brain ? "Fechar Brain" : "Abrir Brain", symbol: "brain", shortcut: "⌘J", keywords: "notas memória"),
+            Self(destination: .board, title: board ? "Fechar lousa" : "Abrir lousa", symbol: "scribble", shortcut: "⌘D", keywords: "quadro desenhar rabiscar")
         ]
         if current != nil {
             actions += [
