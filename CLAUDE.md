@@ -272,7 +272,11 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   página sozinha não tira ninguém da lousa. A vista vive enquanto o app roda: ferramenta, câmera e desfazer ficam ao sair e voltar.
   - Barra embaixo (caneta `P`, marca-texto `M`, borracha `E`, selecionar `V`, 6 cores, 3 espessuras `[ ]`, desfazer, refazer), em duas
     ou três linhas na janela estreita; no canto do alto, zoom, "Ver tudo" (`0`) e "⋯" com copiar, exportar PNG e limpar. Durante o traço
-    as barras esmaecem e o mouse passa por elas.
+    as barras esmaecem e o mouse passa por elas. `[` e `]` andam por 9 espessuras (`BoardCanvas.widths`): acende o botão mais
+    próximo, com o ponto do tamanho escolhido. Todo clique na barra devolve o teclado ao papel. "Ver tudo" enquadra no que as
+    barras e os painéis deixam livre (`canvas.insets`).
+  - Tinta (`BoardCanvas` e os `Board*` de baixo): pontos guardados em coordenadas da lousa, pintados em telhas (`BoardInkSurface`).
+    Parar a mão no fim do traço da caneta endireita linha e forma. Espaço + arrastar move; dois dedos movem, pinça ou ⌘+rolagem dá zoom.
   - Fundo próprio (`BoardChart`, conta pura da câmera): carta celeste a giz, com papel de pontos, órbitas e planetas em cinza. Move e
     dá zoom junto com o papel; não tem relógio, só pinta quando a câmera ou o tamanho mudam.
   - Salva em `~/Library/Application Support/Dot/lousa.json`. Instância de teste não lê nem grava esse arquivo (só com `--board-file`).
@@ -350,7 +354,8 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
 - `Sources/Dot/BrainGalaxy.swift`, `BrainGraphView.swift`, `GalaxyBitmap.swift`: a galáxia (conta e quadro em pontos); câmera,
   nomes, mouse e teclado; pintura.
 - `Sources/Dot/BoardView.swift`: tela da lousa, barras e arquivo salvo. `BoardBackdrop.swift`: fundo (conta e pintura).
-  `BoardCanvas.swift`: superfície de desenho (tinta, câmera, seleção, desfazer, gravação).
+  `BoardCanvas.swift`: superfície de desenho (gestos, seleção, desfazer, teclado). `BoardCamera.swift`, `BoardInkPen.swift` (suaviza),
+  `BoardInkShape.swift` (endireita), `BoardStroke.swift` (contorno), `BoardInkSurface.swift` (pintura) e `BoardFile.swift` (disco).
 - `Sources/Dot/SessionBarView.swift`: barra de sessões, pílulas e aviso de troca.
 - `Sources/Dot/FileContentView.swift`: o arquivo aberto (editor, visualizações, vigia do disco, conflito), usado por
   `FileCard.swift` (cartão) e `PreviewView.swift` (painel). `TextFile.swift`: ler e gravar sem estragar; `MarkdownStyle.swift`.

@@ -59,6 +59,9 @@ final class BoardView: NSView {
         zoomLabel.action = { [weak self] in self?.canvas.resetZoom() }
         fit.action = { [weak self] in self?.canvas.showAll() }
         more.action = { [weak self] in self?.showMore() }
+        // Clicou num botão, o teclado volta para o papel: as teclas e ⌘Z são dele.
+        for b in [minus, plus, fit, more] { b.action = tools.returningFocus(b.action) }
+        zoomLabel.action = tools.returningFocus(zoomLabel.action)
         for v in [minus, zoomLabel, plus, fit, more] as [NSView] { corner.addSubview(v) }
         tools.onTag = { [weak self] button in self?.showTag(button) }
         canvas.onChange = { [weak self] in self?.refresh() }
@@ -93,6 +96,9 @@ final class BoardView: NSView {
         faded = on
         if on { nameTag.isHidden = true }
         animate(on ? 0.12 : 0.22) { for v in [tools, corner] { v.animator().alphaValue = on ? 0.22 : 1 } }
+        // O traço acabou em cima de uma barra: a seta volta sem esperar o mouse andar.
+        if !on, let window, window.isKeyWindow, let superview,
+           let v = hitTest(superview.convert(window.mouseLocationOutsideOfEventStream, from: nil)), v !== canvas { NSCursor.arrow.set() }
     }
 
     private func animate(_ duration: Double, _ change: () -> Void) {
@@ -135,6 +141,9 @@ final class BoardView: NSView {
         gestures.frame.origin = NSPoint(x: (left + (free - gestures.frame.width) / 2).rounded(), y: top + hint.frame.height + 6)
         placeNotice()
         nameTag.isHidden = true
+        // "Ver tudo" enquadra no que as barras e os painéis deixam livre.
+        canvas.insets = NSEdgeInsets(top: corner.frame.maxY + 16, left: left + 40,
+                                     bottom: tools.isHidden ? 40 : bounds.height - tools.frame.minY + 16, right: covered.right + 40)
     }
 
     // MARK: Etiquetas e avisos
@@ -188,7 +197,7 @@ final class BoardView: NSView {
     }
 
     private func png() -> Data? {
-        canvas.image()?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
+        (canvas.image()?.representations.first as? NSBitmapImageRep)?.representation(using: .png, properties: [:])
     }
 
     private func export() {
@@ -219,6 +228,18 @@ class BoardPanel: NSVisualEffectView {
         layer?.cornerRadius = Radius.panel
         layer?.cornerCurve = .continuous
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self))
+        // Um traço claro atrás da barra não pode competir com os botões.
+        let shade = Shade(frame: bounds)
+        shade.autoresizingMask = [.width, .height]
+        shade.wantsLayer = true
+        shade.layer?.backgroundColor = Theme.explorer.withAlphaComponent(0.8).cgColor
+        shade.layer?.cornerRadius = Radius.panel
+        shade.layer?.cornerCurve = .continuous
+        addSubview(shade)
+    }
+
+    private final class Shade: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -270,8 +291,8 @@ final class BoardToolbar: BoardPanel {
             }
             return (ink, BoardButton(.dot(13, ink.color), label: label, shortcut: nil, choice: true))
         }
-        widthButtons = zip(Self.widths, [("Fina", 4.0), ("Média", 8), ("Grossa", 13)]).map {
-            ($0, BoardButton(.dot($1.1, Theme.icon), label: $1.0, shortcut: "[ ]", choice: true))
+        widthButtons = zip(Self.widths, ["Fina", "Média", "Grossa"]).map {
+            ($0, BoardButton(.dot(Self.dot(for: $0), Theme.icon), label: $1, shortcut: "[ ]", choice: true))
         }
         super.init(frame: .zero)
         for (tool, b) in toolButtons { b.action = { [weak self] in self?.canvas.tool = tool } }
@@ -286,6 +307,7 @@ final class BoardToolbar: BoardPanel {
         undoButton.action = { [weak self] in self?.canvas.undo(nil) }
         redoButton.action = { [weak self] in self?.canvas.redo(nil) }
         for b in buttons {
+            b.action = returningFocus(b.action)
             b.onHover = { [weak self] view, inside in self?.onTag?(inside ? view as? BoardButton : nil) }
             addSubview(b)
         }
@@ -308,12 +330,25 @@ final class BoardToolbar: BoardPanel {
         }
         for (ink, b) in inkButtons { b.isOn = ink == canvas.ink }
         let nearest = Self.nearest(to: canvas.lineWidth)
-        for (width, b) in widthButtons { b.isOn = width == nearest }
+        for (width, b) in widthButtons {
+            b.isOn = width == nearest
+            b.dotSize = Self.dot(for: b.isOn ? canvas.lineWidth : width)
+        }
         undoButton.isEnabled = canvas.canUndo
         redoButton.isEnabled = canvas.canRedo
     }
 
-    /// As teclas podem passar por espessuras que não têm botão: acende a mais próxima.
+    func returningFocus(_ action: (() -> Void)?) -> () -> Void {
+        { [weak canvas] in
+            action?()
+            if let canvas { canvas.window?.makeFirstResponder(canvas) }
+        }
+    }
+
+    /// Ponto que representa a espessura no botão: cresce menos que ela, para a de 24 caber.
+    static func dot(for width: CGFloat) -> CGFloat { min(20, max(2.5, 3 * pow(width, 0.6))).rounded() }
+
+    /// As teclas passam por espessuras que não têm botão: acende o mais próximo, com o ponto do tamanho de verdade.
     static func nearest(to width: CGFloat) -> CGFloat { widths.min { abs($0 - width) < abs($1 - width) }! }
 
     /// Uma linha; sem espaço, duas (ferramentas e desfazer em cima, cores e espessuras embaixo) ou três. Devolve o tamanho.
@@ -353,6 +388,8 @@ final class BoardButton: HoverView {
     private let choice: Bool
     private let icon = DotMatrixLayer()
     private let dot = CALayer()
+    /// Diâmetro do ponto (cor ou espessura).
+    var dotSize: CGFloat = 0 { didSet { if dotSize != oldValue { needsLayout = true } } }
     var isOn = false { didSet { if isOn != oldValue { refreshHighlight(); needsLayout = true } } }
     var tint: NSColor? { didSet { if tint != oldValue { refreshHighlight() } } }
     var isEnabled = true { didSet { if isEnabled != oldValue { refreshHighlight(); setAccessibilityEnabled(isEnabled) } } }
@@ -370,7 +407,9 @@ final class BoardButton: HoverView {
             icon.pitch = 2.1
             icon.show(pattern)
             layer?.addSublayer(icon)
-        case .dot: layer?.addSublayer(dot)
+        case .dot(let size, _):
+            dotSize = size
+            layer?.addSublayer(dot)
         }
         setAccessibilityElement(true)
         setAccessibilityLabel(label)
@@ -398,9 +437,9 @@ final class BoardButton: HoverView {
         let tile = min(bounds.width, bounds.height)
         highlight.frame = NSRect(x: (bounds.width - tile) / 2, y: (bounds.height - tile) / 2, width: tile, height: tile)
         icon.frame = bounds
-        if case .dot(let size, _) = face {
-            dot.frame = NSRect(x: bounds.midX - size / 2, y: bounds.midY - size / 2, width: size, height: size)
-            dot.cornerRadius = Radius.pill(size)
+        if case .dot = face {
+            dot.frame = NSRect(x: bounds.midX - dotSize / 2, y: bounds.midY - dotSize / 2, width: dotSize, height: dotSize)
+            dot.cornerRadius = Radius.pill(dotSize)
         }
         CATransaction.commit()
     }

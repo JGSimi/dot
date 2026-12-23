@@ -1628,13 +1628,44 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         refresh()
     }
 
+    /// Clica e arrasta pelos pontos (contados do alto da lousa). Vai direto para a vista embaixo do primeiro: com a
+    /// janela atrás das outras, o macOS gastaria o clique só para trazê-la à frente.
+    private func testMouse(_ points: [CGPoint]) {
+        guard let window, let board, let first = points.first, let last = points.last, let root = window.contentView else { return }
+        func event(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: board.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let start = event(.leftMouseDown, first)
+        guard let view = root.hitTest(root.superview?.convert(start.locationInWindow, from: nil) ?? start.locationInWindow) else { return }
+        view.mouseDown(with: start)
+        for p in points.dropFirst() { view.mouseDragged(with: event(.leftMouseDragged, p)) }
+        view.mouseUp(with: event(.leftMouseUp, last))
+    }
+    private func testMouse(on label: String) {
+        guard let board, let b = board.tools.buttons.first(where: { $0.label == label }) else { return }
+        testMouse([board.convert(CGPoint(x: b.bounds.midX, y: b.bounds.midY), from: b)])
+    }
+    private func testKey(_ key: String, _ code: UInt16) {
+        guard let window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                   windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+                                                   isARepeat: false, keyCode: code) else { return }
+        window.sendEvent(e)
+    }
+
     private func testBoard() {
         func log(_ step: String) {
             let focus = window?.firstResponder
+            if let c = board?.canvas { SessionStatus.log("teste: \(step): \(c.strokes.count) traços, cor \(c.ink), espessura \(c.lineWidth), zoom \(c.zoom)") }
             SessionStatus.log("teste: \(step): lousa \(isBoard), brain \(isBrain), canvas \(isWorkflow), sessões \(dots.flatMap(\.sessions).count), ferramenta \(board.map { "\($0.canvas.tool)" } ?? "-"), teclado em \(focus.map { String(describing: type(of: $0)) } ?? "-"), ⌘Z na lousa \(focus === board?.canvas)")
         }
         let steps: [(String, () -> Void)] = [
             ("⌘D abre", { self.toggleBoard(nil) }),
+            ("risca com o mouse", { self.testMouse([CGPoint(x: 300, y: 300), CGPoint(x: 420, y: 340), CGPoint(x: 560, y: 280)]) }),
+            ("clica na borracha", { self.testMouse(on: "Borracha") }),
+            ("clica em Azul e aperta M", { self.testMouse(on: "Azul"); self.testKey("m", 46) }),
+            ("aperta ] três vezes", { for _ in 0..<3 { self.testKey("]", 30) } }),
+            ("clica em Desfazer", { self.testMouse(on: "Desfazer") }),
             ("marca-texto e brain por cima", { self.board?.canvas.tool = .marker; self.toggleBrain(nil) }),
             ("⌘D de novo", { self.toggleBoard(nil) }),
             ("busca aberta", { self.toggleSearch(nil) }),

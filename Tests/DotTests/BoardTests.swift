@@ -138,6 +138,55 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(board.tools.buttons.filter(\.isOn).map(\.label), ["Marca-texto", "Azul", "Grossa"])
     }
 
+    /// Clicar na barra devolve o teclado à lousa, e "Ver tudo" não põe o desenho atrás das barras.
+    @MainActor func testBarReturnsTheKeyboardAndFitStaysClear() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
+        let board = BoardView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700), file: nil)
+        window.contentView?.addSubview(board)
+        for (size, covered) in [(NSSize(width: 1000, height: 700), (0.0, 0.0)), (NSSize(width: 474, height: 320), (0, 0)), (NSSize(width: 474, height: 420), (146, 0))] {
+            board.setFrameSize(size)
+            board.covered = (covered.0, covered.1)
+            board.layoutSubtreeIfNeeded()
+            for b in board.tools.buttons where b.isEnabled {
+                window.makeFirstResponder(nil)
+                XCTAssertTrue(b.accessibilityPerformPress())
+                XCTAssertTrue(window.firstResponder === board.canvas, b.label)
+            }
+            board.canvas.clear()
+            board.canvas.showAll()
+            board.canvas.tool = .pen
+            board.canvas.press(CGPoint(x: 5, y: 5), time: 0)
+            for i in 1...20 { board.canvas.drag(CGPoint(x: 5 + CGFloat(i) * 60, y: 5 + CGFloat(i) * 50), time: Double(i) / 60) }
+            board.canvas.release(CGPoint(x: 1205, y: 1005))
+            board.canvas.showAll()
+            let c = board.canvas.camera, r = board.canvas.contentBounds
+            let a = c.view(r.origin), z = c.view(CGPoint(x: r.maxX, y: r.maxY))
+            XCTAssertGreaterThan(a.x, covered.0, "\(size)")
+            XCTAssertLessThan(z.x, size.width, "\(size)")
+            XCTAssertGreaterThan(a.y, 48, "\(size)")
+            XCTAssertLessThan(z.y, board.tools.frame.minY, "\(size)")
+        }
+    }
+
+    /// Cada passo de `[` e `]` muda o que a barra mostra, sempre com um botão aceso.
+    @MainActor func testWidthStepsShowOnTheBar() throws {
+        _ = NSApplication.shared
+        let board = BoardView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700), file: nil)
+        let names = ["Fina", "Média", "Grossa"]
+        var last: CGFloat = 0
+        for width in BoardCanvas.widths {
+            board.canvas.lineWidth = width
+            let buttons = board.tools.buttons.filter { names.contains($0.label) }
+            let lit = try XCTUnwrap(buttons.first(where: \.isOn))
+            XCTAssertEqual(buttons.filter(\.isOn).count, 1)
+            XCTAssertGreaterThan(lit.dotSize, last, "\(width)")
+            XCTAssertLessThanOrEqual(lit.dotSize, 20)
+            XCTAssertEqual(buttons.map(\.dotSize), buttons.map(\.dotSize).sorted(), "\(width)")
+            last = lit.dotSize
+        }
+    }
+
     @MainActor func testBarsLetTheMouseThroughWhileDrawing() {
         _ = NSApplication.shared
         let holder = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
