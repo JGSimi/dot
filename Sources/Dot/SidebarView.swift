@@ -8,7 +8,7 @@ struct NameTag {
 }
 
 /// Lateral: semáforos no topo, um ícone por dot, "+" para novo dot; no rodapé, o uso do plano das ferramentas
-/// (um anel por ferramenta), localhost, brain e arquivos.
+/// (um anel por ferramenta), localhost, brain, lousa e arquivos.
 /// Sem textos fixos: os nomes só aparecem ao passar o mouse ou segurando ⌘.
 final class SidebarView: NSView {
     static let width: CGFloat = 46
@@ -26,6 +26,8 @@ final class SidebarView: NSView {
     private let addButton = IconButton(.plus, label: "Abrir ou criar projeto", shortcut: "⌘N")
     private let finderButton = IconButton(.folder, label: "Arquivos", shortcut: "⌘B")
     private let brainButton = IconButton(.brain, label: "Brain", shortcut: "⌘J")
+    private let boardButton = IconButton(.board, label: "Lousa", shortcut: "⌘D")
+    var boardOn = false { didSet { boardButton.isOn = boardOn } }
     var brainOn = false { didSet { brainButton.isOn = brainOn } }
     private let localhostButton = IconButton(.globe, label: "Navegador", shortcut: "⌘L")
     var localhostOn = false { didSet { localhostButton.isOn = localhostOn } }
@@ -65,8 +67,9 @@ final class SidebarView: NSView {
         addButton.action = { [weak self] in self?.showAddMenu() }
         finderButton.action = { [weak self] in self?.controller?.toggleExplorer(nil) }
         brainButton.action = { [weak self] in self?.controller?.toggleBrain(nil) }
+        boardButton.action = { [weak self] in self?.controller?.toggleBoard(nil) }
         localhostButton.action = { [weak self] in self?.controller?.toggleLocalhost(nil) }
-        for b in [searchButton, addButton, finderButton, brainButton, localhostButton] {
+        for b in [searchButton, addButton, finderButton, boardButton, brainButton, localhostButton] {
             b.onHover = { [weak self] view, inside in self?.setHovered(view, inside) }
             (b === addButton ? projects : self).addSubview(b)
         }
@@ -180,7 +183,7 @@ final class SidebarView: NSView {
         var tags: [NameTag] = []
         if commandHeld {
             // Segurando ⌘ ou ⌃: o nome e o atalho de tudo na lateral, dots e botões.
-            let views: [NSView] = [searchButton] + items + [addButton] + usageTiles + [updateButton, localhostButton, brainButton, finderButton]
+            let views: [NSView] = [searchButton] + items + [addButton] + usageTiles + [updateButton, localhostButton, brainButton, boardButton, finderButton]
             tags = views.compactMap { tag(for: $0) }
         } else if let h = hovered, h.isDescendant(of: self), let t = tag(for: h) {
             tags = [t]
@@ -196,10 +199,15 @@ final class SidebarView: NSView {
         let side = DotItemView.side, step = side + 6
         let x = (w - side) / 2
         searchButton.frame = NSRect(x: x, y: lights.frame.maxY + 12, width: side, height: side)
+        // Na janela baixa os botões do pé se juntam, para sobrar um projeto inteiro à vista.
+        let footerCount: CGFloat = 3 + (finderButton.isHidden ? 0 : 1) + (updateButton.isHidden ? 0 : 1)
+        let room = bounds.height - 12 - footerCount * step + 6 - (searchButton.frame.maxY + 8) - 8
+        let footerStep = max(side, (step - max(0, side + 2 - room) / max(1, footerCount - 1)).rounded(.down))
         finderButton.frame = NSRect(x: x, y: bounds.height - side - 12, width: side, height: side)
-        brainButton.frame = finderButton.frame.offsetBy(dx: 0, dy: finderButton.isHidden ? 0 : -step)
-        localhostButton.frame = brainButton.frame.offsetBy(dx: 0, dy: -step)
-        updateButton.frame = localhostButton.frame.offsetBy(dx: 0, dy: -step)
+        boardButton.frame = finderButton.frame.offsetBy(dx: 0, dy: finderButton.isHidden ? 0 : -footerStep)
+        brainButton.frame = boardButton.frame.offsetBy(dx: 0, dy: -footerStep)
+        localhostButton.frame = brainButton.frame.offsetBy(dx: 0, dy: -footerStep)
+        updateButton.frame = localhostButton.frame.offsetBy(dx: 0, dy: -footerStep)
         let footer = updateButton.isHidden ? localhostButton.frame.minY : updateButton.frame.minY
         let top = searchButton.frame.maxY + 8
         rail.frame = NSRect(x: 0, y: top, width: w, height: max(0, footer - top - 8))

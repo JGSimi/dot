@@ -1,0 +1,459 @@
+import AppKit
+import UniformTypeIdentifiers
+
+/// Tela da lousa: o fundo que acompanha a câmera, a superfície de desenho (`BoardCanvas`) e as barras flutuantes.
+/// Uma só por janela, viva enquanto o app roda: sair e voltar mantém ferramenta, câmera e o desfazer.
+final class BoardView: NSView {
+    let canvas: BoardCanvas
+    let backdrop = BoardBackdrop()
+    let tools: BoardToolbar
+    private let corner = BoardPanel()
+    private let minus = HeaderButton(symbol: "minus", label: "Afastar (−)")
+    private let zoomLabel = TextButton(symbol: nil, title: "100%")
+    private let plus = HeaderButton(symbol: "plus", label: "Aproximar (+)")
+    private let fit = HeaderButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Ver tudo (0)")
+    private let more = HeaderButton(symbol: "ellipsis", label: "Copiar, exportar ou limpar a lousa")
+    private let hint = NSTextField(labelWithString: "Rabisque em qualquer lugar")
+    private let gestures = NSTextField(labelWithString: "Dois dedos movem, pinça dá zoom")
+    private let nameTag = BoardTag()
+    private let notice = BoardTag()
+    private var noticeWork: DispatchWorkItem?
+    private var faded = false
+    private var hintShown = true
+
+    /// Quanto os painéis (arquivos, navegador) cobrem de cada lado na janela estreita: as barras ficam no que sobra.
+    var covered: (left: CGFloat, right: CGFloat) = (0, 0) { didSet { if covered != oldValue { needsLayout = true } } }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// Onde a lousa fica salva. Instância de teste não toca na do usuário; `--board-file <arquivo>` usa outra.
+    static func file(arguments args: [String]) -> URL? {
+        if let i = args.firstIndex(of: "--board-file"), i + 1 < args.count {
+            return URL(fileURLWithPath: (args[i + 1] as NSString).expandingTildeInPath)
+        }
+        if ["--dir", "--codex-dir", "--store"].contains(where: args.contains) { return nil }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Dot/lousa.json")
+    }
+
+    init(frame: NSRect, file: URL?) {
+        canvas = BoardCanvas(file: file)
+        tools = BoardToolbar(canvas: canvas)
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = Theme.canvas.cgColor
+        hint.font = .systemFont(ofSize: 17, weight: .medium)
+        hint.textColor = Theme.textPrimary
+        gestures.font = .systemFont(ofSize: 12)
+        gestures.textColor = Theme.textSecondary
+        canvas.setAccessibilityLabel("Lousa")
+        for v in [backdrop, hint, gestures, canvas, tools, corner, nameTag, notice] as [NSView] { addSubview(v) }
+        tools.paper = canvas
+        corner.paper = canvas
+        nameTag.isHidden = true
+        notice.isHidden = true
+
+        minus.action = { [weak self] in self?.canvas.zoomOut() }
+        plus.action = { [weak self] in self?.canvas.zoomIn() }
+        zoomLabel.toolTip = "Voltar a 100%"
+        zoomLabel.action = { [weak self] in self?.canvas.resetZoom() }
+        fit.action = { [weak self] in self?.canvas.showAll() }
+        more.action = { [weak self] in self?.showMore() }
+        for v in [minus, zoomLabel, plus, fit, more] as [NSView] { corner.addSubview(v) }
+        tools.onTag = { [weak self] button in self?.showTag(button) }
+        canvas.onChange = { [weak self] in self?.refresh() }
+        canvas.onCamera = { [weak self] in self?.follow() }
+        refresh()
+        follow()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: Estado
+
+    private func refresh() {
+        tools.refresh()
+        fade(canvas.isDrawing)
+        let shows = canvas.isEmpty && !canvas.isDrawing
+        if shows != hintShown {
+            hintShown = shows
+            animate(shows ? 0.25 : 0.12) { hint.animator().alphaValue = shows ? 1 : 0; gestures.animator().alphaValue = shows ? 1 : 0 }
+        }
+    }
+
+    private func follow() {
+        backdrop.look(from: canvas.origin, zoom: canvas.zoom)
+        let title = "\(Int((canvas.zoom * 100).rounded()))%"
+        if zoomLabel.title != title { zoomLabel.title = title }
+    }
+
+    /// Durante o traço as barras quase somem e não pegam o mouse.
+    func fade(_ on: Bool) {
+        guard on != faded else { return }
+        faded = on
+        if on { nameTag.isHidden = true }
+        animate(on ? 0.12 : 0.22) { for v in [tools, corner] { v.animator().alphaValue = on ? 0.22 : 1 } }
+    }
+
+    private func animate(_ duration: Double, _ change: () -> Void) {
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : duration
+            change()
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let v = super.hitTest(point)
+        guard let v, v !== canvas, !v.isDescendant(of: canvas) else { return v }
+        let onPanel = v.isDescendant(of: tools) || v.isDescendant(of: corner)
+        return onPanel && !faded ? v : (superview.map { bounds.contains(convert(point, from: $0)) } ?? false) ? canvas : nil
+    }
+
+    // MARK: Tamanho
+
+    override func layout() {
+        super.layout()
+        backdrop.frame = bounds
+        canvas.frame = bounds
+        let left = covered.left, right = bounds.width - covered.right, free = right - left
+        let size = tools.arrange(width: free - 28)
+        // Sem espaço nem para três linhas (navegador aberto na janela mínima), melhor nenhuma barra do que uma cortada.
+        tools.isHidden = size.width > free
+        corner.isHidden = tools.isHidden
+        tools.frame = NSRect(x: (left + (free - size.width) / 2).rounded(), y: bounds.height - size.height - 14, width: size.width, height: size.height)
+        var x: CGFloat = 5
+        for (v, w) in [(minus, 26), (zoomLabel, 58), (plus, 26), (fit, 26), (more, 26)] as [(NSView, CGFloat)] {
+            v.frame = NSRect(x: x, y: 5, width: w, height: 26)
+            x += w + 2
+        }
+        corner.frame = NSRect(x: right - x - 3 - 14, y: 12, width: x + 3, height: 36)
+        hint.sizeToFit(); gestures.sizeToFit()
+        let top = ((bounds.height - size.height - 14) / 2 - 24).rounded()
+        hint.isHidden = hint.frame.width + 16 > free
+        gestures.isHidden = hint.isHidden
+        hint.frame.origin = NSPoint(x: (left + (free - hint.frame.width) / 2).rounded(), y: top)
+        gestures.frame.origin = NSPoint(x: (left + (free - gestures.frame.width) / 2).rounded(), y: top + hint.frame.height + 6)
+        placeNotice()
+        nameTag.isHidden = true
+    }
+
+    // MARK: Etiquetas e avisos
+
+    private func showTag(_ button: BoardButton?) {
+        guard let button, !faded else { nameTag.isHidden = true; return }
+        nameTag.show(button.label, detail: button.shortcut)
+        let a = convert(button.bounds, from: button)
+        nameTag.frame.origin = NSPoint(x: min(max(covered.left + 8, (a.midX - nameTag.frame.width / 2).rounded()), bounds.width - covered.right - nameTag.frame.width - 8),
+                                   y: tools.frame.minY - nameTag.frame.height - 6)
+        nameTag.isHidden = false
+    }
+
+    private func placeNotice() {
+        notice.frame.origin = NSPoint(x: (tools.frame.midX - notice.frame.width / 2).rounded(), y: tools.frame.minY - notice.frame.height - 40)
+    }
+
+    private func say(_ text: String) {
+        notice.show(text, detail: nil)
+        placeNotice()
+        notice.isHidden = false
+        noticeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.notice.isHidden = true }
+        noticeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
+    }
+
+    // MARK: Ações
+
+    private func showMore() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(ClosureMenuItem("Copiar como imagem") { [weak self] in self?.copyImage() })
+        menu.addItem(ClosureMenuItem("Exportar PNG…") { [weak self] in self?.export() })
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem("Limpar lousa") { [weak self] in self?.clear() })
+        menu.items.forEach { $0.isEnabled = !canvas.isEmpty }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY + 4), in: more)
+    }
+
+    private func copyImage() {
+        guard let png = png() else { NSSound.beep(); return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(png, forType: .png)
+        say("Imagem copiada")
+    }
+
+    private func clear() {
+        canvas.clear()
+        say("Lousa limpa. ⌘Z traz de volta")
+    }
+
+    private func png() -> Data? {
+        canvas.image()?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
+    }
+
+    private func export() {
+        guard let window, let png = png() else { NSSound.beep(); return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "Lousa \(Date().formatted(.iso8601.year().month().day())).png"
+        panel.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .OK, let url = panel.url else { return }
+            do { try png.write(to: url, options: .atomic); self?.say("Imagem salva") } catch { NSAlert(error: error).beginSheetModal(for: window) }
+        }
+    }
+}
+
+// MARK: - Barra
+
+/// Painel flutuante, com a seta comum do mouse por cima do cursor da ferramenta.
+class BoardPanel: NSVisualEffectView {
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        material = .hudWindow
+        blendingMode = .withinWindow
+        state = .active
+        wantsLayer = true
+        layer?.cornerRadius = Radius.panel
+        layer?.cornerCurve = .continuous
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func cursorUpdate(with event: NSEvent) { NSCursor.arrow.set() }
+    // Rolar e dar zoom com o mouse em cima de uma barra continua movendo o papel.
+    weak var paper: NSView?
+    override func scrollWheel(with event: NSEvent) { paper?.scrollWheel(with: event) }
+    override func magnify(with event: NSEvent) { paper?.magnify(with: event) }
+    override func smartMagnify(with event: NSEvent) { paper?.smartMagnify(with: event) }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+    // Clique na folga entre os botões não risca a lousa.
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseDragged(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
+}
+
+final class BoardToolbar: BoardPanel {
+    static let widths: [CGFloat] = [2, 4, 8]
+    var onTag: ((BoardButton?) -> Void)?
+    private let canvas: BoardCanvas
+    private let toolButtons: [(BoardTool, BoardButton)]
+    private let inkButtons: [(BoardInk, BoardButton)]
+    private let widthButtons: [(CGFloat, BoardButton)]
+    private let undoButton = BoardButton(.icon(.undo), label: "Desfazer", shortcut: "⌘Z")
+    private let redoButton = BoardButton(.icon(.redo), label: "Refazer", shortcut: "⇧⌘Z")
+    /// A última que risca: escolher uma cor com a borracha na mão volta para ela.
+    private var drawing = BoardTool.pen
+
+    init(canvas: BoardCanvas) {
+        self.canvas = canvas
+        toolButtons = BoardTool.allCases.map { tool in
+            let (icon, label, key): (DotPattern, String, String) = switch tool {
+            case .pen: (.pen, "Caneta", "P")
+            case .marker: (.marker, "Marca-texto", "M")
+            case .eraser: (.eraser, "Borracha", "E")
+            case .select: (.pointer, "Selecionar", "V")
+            }
+            return (tool, BoardButton(.icon(icon), label: label, shortcut: key, choice: true))
+        }
+        inkButtons = BoardInk.allCases.map { ink in
+            let label = switch ink {
+            case .white: "Branco"
+            case .orange: "Laranja"
+            case .yellow: "Amarelo"
+            case .green: "Verde"
+            case .blue: "Azul"
+            case .pink: "Rosa"
+            }
+            return (ink, BoardButton(.dot(13, ink.color), label: label, shortcut: nil, choice: true))
+        }
+        widthButtons = zip(Self.widths, [("Fina", 4.0), ("Média", 8), ("Grossa", 13)]).map {
+            ($0, BoardButton(.dot($1.1, Theme.icon), label: $1.0, shortcut: "[ ]", choice: true))
+        }
+        super.init(frame: .zero)
+        for (tool, b) in toolButtons { b.action = { [weak self] in self?.canvas.tool = tool } }
+        for (ink, b) in inkButtons {
+            b.action = { [weak self] in
+                guard let self else { return }
+                if self.canvas.tool == .eraser { self.canvas.tool = self.drawing }
+                self.canvas.ink = ink
+            }
+        }
+        for (width, b) in widthButtons { b.action = { [weak self] in self?.canvas.lineWidth = width } }
+        undoButton.action = { [weak self] in self?.canvas.undo(nil) }
+        redoButton.action = { [weak self] in self?.canvas.redo(nil) }
+        for b in buttons {
+            b.onHover = { [weak self] view, inside in self?.onTag?(inside ? view as? BoardButton : nil) }
+            addSubview(b)
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.toolbar)
+        setAccessibilityLabel("Ferramentas da lousa")
+        refresh()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    var buttons: [BoardButton] { toolButtons.map(\.1) + inkButtons.map(\.1) + widthButtons.map(\.1) + [undoButton, redoButton] }
+
+    func refresh() {
+        if canvas.tool == .pen || canvas.tool == .marker { drawing = canvas.tool }
+        for (tool, b) in toolButtons {
+            b.isOn = tool == canvas.tool
+            // A ferramenta que risca mostra a cor que vai sair dela.
+            b.tint = b.isOn && tool == drawing ? canvas.ink.color : nil
+        }
+        for (ink, b) in inkButtons { b.isOn = ink == canvas.ink }
+        let nearest = Self.nearest(to: canvas.lineWidth)
+        for (width, b) in widthButtons { b.isOn = width == nearest }
+        undoButton.isEnabled = canvas.canUndo
+        redoButton.isEnabled = canvas.canRedo
+    }
+
+    /// As teclas podem passar por espessuras que não têm botão: acende a mais próxima.
+    static func nearest(to width: CGFloat) -> CGFloat { widths.min { abs($0 - width) < abs($1 - width) }! }
+
+    /// Uma linha; sem espaço, duas (ferramentas e desfazer em cima, cores e espessuras embaixo) ou três. Devolve o tamanho.
+    func arrange(width limit: CGFloat) -> NSSize {
+        let side: CGFloat = 32, small: CGFloat = 26, gap: CGFloat = 14, pad: CGFloat = 5
+        typealias Group = (views: [BoardButton], width: CGFloat)
+        let tools: Group = (toolButtons.map(\.1), side), inks: Group = (inkButtons.map(\.1), small)
+        let widths: Group = (widthButtons.map(\.1), small), history: Group = ([undoButton, redoButton], side)
+        func length(_ row: [Group]) -> CGFloat {
+            2 * pad + row.reduce(0) { $0 + CGFloat($1.views.count) * $1.width } + CGFloat(row.count - 1) * gap
+        }
+        let one = [tools, inks, widths, history]
+        let options = [[one], [[tools, history], [inks, widths]], [[tools], [inks], [widths, history]]]
+        let rows = options.first { $0.allSatisfy { length($0) <= limit } } ?? options[2]
+        let total = rows.map(length).max() ?? 0
+        for (r, row) in rows.enumerated() {
+            var x = ((total - length(row)) / 2).rounded() + pad
+            for group in row {
+                for v in group.views {
+                    v.frame = NSRect(x: x, y: pad + CGFloat(r) * (side + 2), width: group.width, height: side)
+                    x += group.width
+                }
+                x += gap
+            }
+        }
+        return NSSize(width: total, height: 2 * pad + CGFloat(rows.count) * side + CGFloat(rows.count - 1) * 2)
+    }
+}
+
+/// Botão da barra: um desenho em pontos, ou um ponto só (cor e espessura).
+final class BoardButton: HoverView {
+    enum Face { case icon(DotPattern), dot(CGFloat, NSColor) }
+    var action: (() -> Void)?
+    let label: String
+    let shortcut: String?
+    private let face: Face
+    private let choice: Bool
+    private let icon = DotMatrixLayer()
+    private let dot = CALayer()
+    var isOn = false { didSet { if isOn != oldValue { refreshHighlight(); needsLayout = true } } }
+    var tint: NSColor? { didSet { if tint != oldValue { refreshHighlight() } } }
+    var isEnabled = true { didSet { if isEnabled != oldValue { refreshHighlight(); setAccessibilityEnabled(isEnabled) } } }
+
+    /// `choice`: uma opção de um grupo, que fica acesa enquanto escolhida.
+    init(_ face: Face, label: String, shortcut: String?, choice: Bool = false) {
+        self.face = face
+        self.label = label
+        self.shortcut = shortcut
+        self.choice = choice
+        super.init(frame: .zero)
+        highlight.cornerRadius = Radius.control
+        switch face {
+        case .icon(let pattern):
+            icon.pitch = 2.1
+            icon.show(pattern)
+            layer?.addSublayer(icon)
+        case .dot: layer?.addSublayer(dot)
+        }
+        setAccessibilityElement(true)
+        setAccessibilityLabel(label)
+        setAccessibilityHelp(shortcut)
+        setAccessibilityRole(choice ? .radioButton : .button)
+        refreshHighlight()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func refreshHighlight() {
+        super.refreshHighlight()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        highlight.backgroundColor = NSColor(white: 1, alpha: isOn ? 0.14 : hovering && isEnabled ? 0.07 : 0).cgColor
+        let lit = (hovering || isOn) ? Theme.textPrimary : Theme.icon
+        icon.color = isEnabled ? tint ?? lit : NSColor(white: 1, alpha: 0.22)
+        if case .dot(_, let color) = face { dot.backgroundColor = (color == Theme.icon ? lit : color).cgColor }
+        CATransaction.commit()
+        if choice { setAccessibilityValue(isOn) }
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let tile = min(bounds.width, bounds.height)
+        highlight.frame = NSRect(x: (bounds.width - tile) / 2, y: (bounds.height - tile) / 2, width: tile, height: tile)
+        icon.frame = bounds
+        if case .dot(let size, _) = face {
+            dot.frame = NSRect(x: bounds.midX - size / 2, y: bounds.midY - size / 2, width: size, height: size)
+            dot.cornerRadius = Radius.pill(size)
+        }
+        CATransaction.commit()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        if isEnabled { icon.ripple() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled else { return false }
+        action?()
+        return true
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    }
+}
+
+/// Etiqueta de nome e atalho, igual às da lateral; também serve de aviso curto.
+final class BoardTag: NSView {
+    private let title = NSTextField(labelWithString: "")
+    private let detail = NSTextField(labelWithString: "")
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = Theme.tag.cgColor
+        layer?.cornerRadius = Radius.control
+        layer?.cornerCurve = .continuous
+        title.font = .systemFont(ofSize: 12, weight: .medium)
+        title.textColor = Theme.textPrimary
+        detail.font = .systemFont(ofSize: 11)
+        detail.textColor = Theme.textSecondary
+        addSubview(title)
+        addSubview(detail)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ text: String, detail more: String?) {
+        title.stringValue = text
+        detail.stringValue = more ?? ""
+        detail.isHidden = more == nil
+        title.sizeToFit(); detail.sizeToFit()
+        let h: CGFloat = 26, w = title.frame.width + (more == nil ? 0 : detail.frame.width + 8) + 20
+        setFrameSize(NSSize(width: ceil(w), height: h))
+        title.frame.origin = NSPoint(x: 10, y: ((h - title.frame.height) / 2).rounded())
+        detail.frame.origin = NSPoint(x: title.frame.maxX + 8, y: ((h - detail.frame.height) / 2).rounded())
+    }
+}

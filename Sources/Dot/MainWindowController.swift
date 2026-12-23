@@ -60,6 +60,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     var isWorkflow: Bool { workflow != nil }
     private var brain: BrainView?
     var isBrain: Bool { brain != nil }
+    private var board: BoardView?
+    /// A lousa fica viva fora da tela: aberta é estar na janela.
+    var isBoard: Bool { board?.superview != nil }
+    /// Uma tela cobre as sessões: brain ou lousa, nunca as duas.
+    private var isCovered: Bool { isBrain || isBoard }
     private var deliveryTimer: Timer?
     /// Conexões e conversas salvas. Uma instância de teste (`--dir`) não lê nem grava as do usuário.
     /// `--links-file <arquivo>` (depuração): salva e restaura num arquivo à parte, mesmo numa instância de teste.
@@ -122,7 +127,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         explorer.isHidden = true
         explorer.onMention = { [weak self] text in
             guard let t = self?.currentSession?.terminal else { return }
-            if self?.isBrain == true { self?.exitBrain() }
+            self?.uncover()
             self?.workflow?.canvas.focusItem(nil)
             self?.workflow?.canvas.clearNothingFocused()
             t.send(txt: text)
@@ -224,7 +229,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         // O canvas é a vista padrão; ⌘E ou o botão de expandir do cartão deixam uma sessão na janela toda.
         if !args.contains("--expanded") {  // depuração: abre com a sessão expandida
             DispatchQueue.main.async { [weak self] in
-                guard let self, !self.dots.isEmpty, !self.isWorkflow, !self.isBrain else { return }
+                guard let self, !self.dots.isEmpty, !self.isWorkflow, !self.isCovered else { return }
                 self.enterWorkflow()
             }
         }
@@ -235,6 +240,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
         if args.contains("--brain") {  // depuração: abre direto no brain
             DispatchQueue.main.async { [weak self] in self?.enterBrain() }
+        }
+        if args.contains("--board") {  // depuração: abre direto na lousa
+            DispatchQueue.main.async { [weak self] in self?.enterBoard() }
+        }
+        if args.contains("--test-board") { testBoard() }  // depuração: entra e sai da lousa por todos os caminhos
+        if let i = args.firstIndex(of: "--window-size"), i + 1 < args.count {  // depuração: tamanho da janela, "520x320"
+            let size = args[i + 1].split(separator: "x").compactMap { Double($0) }
+            if size.count == 2 { DispatchQueue.main.async { [weak self] in self?.window?.setContentSize(NSSize(width: size[0], height: size[1])) } }
         }
         if let i = args.firstIndex(of: "--brain-open"), i + 1 < args.count {  // depuração: abre uma nota do brain
             let u = URL(fileURLWithPath: args[i + 1])
@@ -663,7 +676,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
                     self.finishSearch(nil)
                     return nil
                 }
-                if ["k", "n", "o", "t", "l", "j", "e", "b", "[", "]", "{", "}"].contains(key)
+                if ["k", "n", "o", "t", "l", "j", "d", "e", "b", "[", "]", "{", "}"].contains(key)
                     || Self.digitKeyCodes.contains(event.keyCode) { self.finishSearch(nil) }
             }
             if event.type == .keyDown, let n = Self.digitKeyCodes.firstIndex(of: event.keyCode) {
@@ -672,7 +685,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             }
 
             if event.type == .keyDown, event.keyCode == 48, mods.subtracting(.shift) == .control,
-               self.isWorkflow, !self.isBrain, let canvas = self.workflow?.canvas {  // ⌃⇥ e ⌃⇧⇥
+               self.isWorkflow, !self.isCovered, let canvas = self.workflow?.canvas {  // ⌃⇥ e ⌃⇧⇥
                 self.commandTimer?.invalidate()
                 self.sidebar.commandHeld = false
                 canvas.releaseOrStep(back: mods.contains(.shift))
@@ -722,7 +735,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             workflow?.reveal(s)
         }
         // Saindo da tela vazia: volta para o canvas, a vista padrão.
-        if started && dots.count == 1 && dot.sessions.count == 1 && !isWorkflow && !isBrain {
+        if started && dots.count == 1 && dot.sessions.count == 1 && !isWorkflow && !isCovered {
             layoutPanels(animated: false)
             enterWorkflow()
         }
@@ -859,9 +872,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             if feedback { hud.flash(dot: dot, session: session) }
         }
         if isWorkflow && feedback { workflow?.reveal(session) }
-        if isBrain && feedback { exitBrain() }
+        if feedback { uncover() }
         // Com um arquivo ou página em foco, uma troca que a pessoa não pediu não leva o teclado para a sessão.
-        if search == nil, workflow?.canvas.focusedItem == nil { window?.makeFirstResponder(session.terminal) }
+        if search == nil, !isBoard, workflow?.canvas.focusedItem == nil { window?.makeFirstResponder(session.terminal) }
         let previewChanged = syncPreview()
         refresh()
         save()
@@ -974,8 +987,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         dropPending(of: session)
         session.terminal.removeFromSuperview()
         dot.sessions.remove(at: si)
-        // Quem está escrevendo num arquivo quando a sessão acaba continua nele.
-        let moving = workflow?.canvas.focusedItem == nil
+        // Quem está escrevendo num arquivo ou riscando a lousa quando a sessão acaba continua ali.
+        let moving = workflow?.canvas.focusedItem == nil && !isBoard
 
         if dot.sessions.isEmpty {
             dots.remove(at: di)
@@ -1002,10 +1015,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     private func refresh() {
-        emptyState.isHidden = !dots.isEmpty
+        emptyState.isHidden = !dots.isEmpty || isCovered
         if dots.isEmpty {
             emptyState.setRecent(Settings.lastDirectory)
-            if search == nil { window?.makeFirstResponder(nil) }
+            if search == nil && !isCovered { window?.makeFirstResponder(nil) }
             window?.title = "Dot"
             window?.representedURL = nil
         }
@@ -1015,6 +1028,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         explorer.tool = currentSession?.tool ?? .claude
         localhost.tool = currentSession?.tool
         sidebar.brainOn = isBrain
+        sidebar.boardOn = isBoard
         sidebar.localhostOn = localhostOpen
         if localhostOpen {
             localhost.projects = dots.map { ($0.name, $0.directory) }
@@ -1063,7 +1077,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     private func updateSearch() {
         guard let search else { return }
-        search.update(SearchResult.items(dots: dots, current: currentSession, canvas: isWorkflow, brain: isBrain,
+        search.update(SearchResult.items(dots: dots, current: currentSession, canvas: isWorkflow, brain: isBrain, board: isBoard,
                                          explorer: sidebar.explorerOpen, localhost: localhostOpen))
     }
 
@@ -1076,7 +1090,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             window?.makeFirstResponder(view)
             if let range = previousRange, let text = window?.firstResponder as? NSTextView,
                NSMaxRange(range) <= (text.textStorage?.length ?? 0) { text.setSelectedRange(range) }
-        } else if let session = currentSession { window?.makeFirstResponder(session.terminal) }
+        } else if isBoard { focusCurrent() } else if let session = currentSession { window?.makeFirstResponder(session.terminal) }
         previousResponder = nil
         previousRange = nil
         guard let result else { return }
@@ -1093,6 +1107,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case .resumeCodex: resumeCodex(nil)
         case .explorer: toggleExplorer(nil)
         case .brain: toggleBrain(nil)
+        case .board: toggleBoard(nil)
         case .localhost: toggleLocalhost(nil)
         case .canvas: toggleWorkflow(nil)
         case .finder: revealInFinder(nil)
@@ -1101,7 +1116,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     private func jump(to session: Session) {
         guard let dot = dots.first(where: { $0.sessions.contains { $0 === session } }) else { return }
-        if isBrain { exitBrain() }
+        uncover()
         if let workflow {
             workflow.focusSession(session)
         } else {
@@ -1114,7 +1129,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// Barra do alto: o próximo pedido, com "Aceitar" e "Ver". No canvas fica na altura das ações; com a sessão
     /// expandida, logo abaixo da barra de sessões.
     func updatePendingBar() {
-        pendingBar.update(sessions: dots.flatMap(\.sessions), current: currentSession, canvas: isWorkflow && !isBrain,
+        pendingBar.update(sessions: dots.flatMap(\.sessions), current: currentSession, canvas: isWorkflow && !isCovered,
                           autoAccept: autoAccept, lastAuto: lastAutoAccepted)
         layoutPendingBar()
     }
@@ -1123,10 +1138,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         guard !pendingBar.isHidden else { return }
         let b = content.bounds
         let h = PendingBar.height
-        guard let workflow, !isBrain else {
-            // Sessão expandida: no centro, logo abaixo da barra de sessões. Brain: abaixo da busca e de "Criar nota".
+        guard let workflow, !isCovered else {
+            // Sessão expandida: no centro, logo abaixo da barra de sessões. Brain e lousa: abaixo da barra do canto.
             let width = pendingBar.fittingWidth(limit: min(640, b.width - 28))
-            let top = isBrain ? b.height - 56 : b.height - SessionBarView.height - 8
+            let top = isCovered ? b.height - 56 : b.height - SessionBarView.height - 8
             pendingBar.frame = NSRect(x: ((b.width - width) / 2).rounded(), y: top - h, width: width, height: h)
             return
         }
@@ -1213,9 +1228,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     @objc func togglePinnedDot(_ sender: Any?) { if let d = currentDot { workflowTogglePin(d) } }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        let focused = isBrain ? nil : workflow?.canvas.focusedItem
+        let focused = isCovered ? nil : workflow?.canvas.focusedItem
         switch item.action {
         case #selector(closeSession(_:)):
+            if isBoard { item.title = "Fechar lousa"; return true }
             item.title = focused is BrainMap ? "Fechar Brain no canvas" : focused is OpenFile ? "Fechar arquivo" : focused != nil ? "Fechar página" : "Fechar sessão"
             return focused != nil || currentSession != nil
         case #selector(closePreview(_:)):
@@ -1231,6 +1247,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case #selector(togglePinnedDot(_:)):
             item.title = currentDot?.pinned == true ? "Desafixar dot" : "Fixar dot"
             return currentDot != nil
+        case #selector(biggerFont(_:)):
+            item.title = isBoard ? "Aproximar" : "Aumentar fonte"
+            return true
+        case #selector(smallerFont(_:)):
+            item.title = isBoard ? "Afastar" : "Diminuir fonte"
+            return true
+        case #selector(resetFont(_:)):
+            item.title = isBoard ? "Zoom de 100%" : "Tamanho padrão"
+            return true
         default: return true
         }
     }
@@ -1246,8 +1271,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         addSession(directory: directory, tool: tool, picker: picker)
     }
 
-    /// ⌘W: o arquivo ou a página em foco; sem nenhum, a sessão.
+    /// ⌘W: a lousa aberta, o arquivo ou a página em foco; sem nenhum, a sessão.
     @objc func closeSession(_ sender: Any?) {
+        if isBoard { exitBoard(); return }
         if let canvas = workflow?.canvas, !isBrain, let item = canvas.focusedItem { canvas.closeItem(item); return }
         if let s = currentSession { close(s) }
     }
@@ -1287,7 +1313,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func layoutPanels(animated: Bool) {
         guard let root = window?.contentView else { return }
         let w = root.bounds.width, h = root.bounds.height
-        let showPreview = currentDot?.previewURL != nil && !isBrain && !localhostOpen
+        let showPreview = currentDot?.previewURL != nil && !isCovered && !localhostOpen
         let rightMinimum = showPreview ? PreviewView.minWidth : (localhostOpen ? LocalhostView.minWidth : 0)
         let showExplorer = explorerVisible && !dots.isEmpty && w >= SidebarView.width + FileExplorerView.width + rightMinimum
         let left = SidebarView.width + (showExplorer ? FileExplorerView.width : 0)
@@ -1306,6 +1332,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         let contentWidth = min(w - SidebarView.width, max(Self.minTerminalWidth, available - pw))
         let cFrame = NSRect(x: min(left, w - contentWidth), y: 0, width: contentWidth, height: h)
         let pFrame = NSRect(x: showPreview ? w - pw : w, y: 0, width: previewWidth, height: h)
+        board?.covered = (max(0, left - cFrame.minX), max(0, cFrame.maxX - (w - pw)))
         if showExplorer { explorer.isHidden = false }
         if showPreview { preview.isHidden = false }
         let done = { [weak self] in
@@ -1338,7 +1365,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     /// ⌥⌘E no workflow: solta a sessão em foco e passa o teclado para o canvas (setas, Return, zoom).
     @objc func navigateCanvas(_ sender: Any?) {
         guard !dots.isEmpty else { return }
-        if isBrain { exitBrain() }
+        uncover()
         if !isWorkflow { enterWorkflow() }
         DispatchQueue.main.async { [weak self] in self?.workflow?.canvas.unfocusAll() }
     }
@@ -1389,9 +1416,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if !isBrain { focusCurrent() }
     }
 
-    /// O teclado volta para o que está em foco: o arquivo ou a página do canvas, ou a sessão atual.
+    /// O teclado volta para o que está em foco: a lousa, o arquivo ou a página do canvas, ou a sessão atual.
     private func focusCurrent() {
-        if let canvas = workflow?.canvas, let item = canvas.focusedItem { canvas.focusItem(item) }
+        if isBoard { window?.makeFirstResponder(board?.canvas) }
+        else if let canvas = workflow?.canvas, let item = canvas.focusedItem { canvas.focusItem(item) }
         else if let s = currentSession { window?.makeFirstResponder(s.terminal) }
     }
 
@@ -1400,7 +1428,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func askToRunProject() {
         guard let s = currentSession.flatMap({ wake($0, fresh: false) }) else { NSSound.beep(); return }
         enqueueNotice("Rode o servidor de desenvolvimento deste projeto em segundo plano (sem travar esta conversa) e me diga em qual porta do localhost ele ficou.", to: s)
-        if isBrain { exitBrain() }
+        uncover()
         window?.makeFirstResponder(s.terminal)
     }
 
@@ -1410,7 +1438,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func showPreview(_ source: URL) {
         let url = source.standardizedFileURL
         guard let current = currentDot else { return }
-        if isBrain { exitBrain() }
+        uncover()
         if let canvas = workflow?.canvas {
             let owner = dots.filter { Dot.contains(url.path, in: $0.directory) }.max { $0.directory.path.count < $1.directory.path.count }
             canvas.openFile(url, near: owner ?? current)
@@ -1468,13 +1496,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     @objc func closePreview(_ sender: Any?) {
-        if let canvas = workflow?.canvas, let file = canvas.focusedItem as? OpenFile { canvas.closeItem(file); return }
+        if !isBoard, let canvas = workflow?.canvas, let file = canvas.focusedItem as? OpenFile { canvas.closeItem(file); return }
         guard let d = currentDot, d.previewURL != nil else { return }
         guard preview.flush() else { NSSound.beep(); return }
         d.previewURL = nil
         layoutPanels(animated: true)
         preview.stop()
-        if let t = currentSession?.terminal { window?.makeFirstResponder(t) }
+        if !isBoard, let t = currentSession?.terminal { window?.makeFirstResponder(t) }
     }
 
     /// O dot saiu: os arquivos dele também. Fica o que tem edição sem salvar e, se ainda há outro dot, o que está em foco
@@ -1513,7 +1541,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     // MARK: - Modo workflow
 
     @objc func toggleWorkflow(_ sender: Any?) {
-        if isBrain { exitBrain() }
+        uncover()
         guard !dots.isEmpty else { return }
         isWorkflow ? exitWorkflow() : enterWorkflow()
     }
@@ -1529,7 +1557,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if let note { brain?.open(note) }
     }
 
+    /// Volta às sessões, se o brain ou a lousa estiver na frente.
+    private func uncover() {
+        if isBrain { exitBrain() }
+        if isBoard { exitBoard() }
+    }
+
     private func enterBrain() {
+        if isBoard { exitBoard() }
         BrainMap.current?.map.isHidden = true
         if currentDot?.previewURL != nil { closePreview(nil) }
         let b = BrainView(frame: content.bounds)
@@ -1552,6 +1587,79 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         b.closeEditor()
         b.removeFromSuperview()
         brain = nil
+        BrainMap.current?.map.isHidden = false
+        sessionBar.isHidden = isWorkflow
+        focusCurrent()
+        refresh()
+    }
+
+    // MARK: - Lousa
+
+    @objc func toggleBoard(_ sender: Any?) {
+        isBoard ? exitBoard() : enterBoard()
+    }
+
+    private func enterBoard() {
+        guard !isBoard else { return }
+        if isBrain { exitBrain() }
+        BrainMap.current?.map.isHidden = true
+        if currentDot?.previewURL != nil { closePreview(nil) }
+        // Na janela estreita os painéis cobririam a barra de ferramentas.
+        if let width = window?.contentView?.bounds.width {
+            if explorerVisible, width - SidebarView.width - FileExplorerView.width - (localhostOpen ? LocalhostView.minWidth : 0) < Self.minTerminalWidth {
+                explorerVisible = false
+            }
+            if localhostOpen, width - SidebarView.width - LocalhostView.minWidth < Self.minTerminalWidth { closeLocalhost(animated: false) }
+            layoutPanels(animated: false)
+        }
+        let b = board ?? BoardView(frame: content.bounds, file: BoardView.file(arguments: CommandLine.arguments))
+        board = b
+        b.frame = content.bounds
+        defer { layoutPanels(animated: false) }  // diz à lousa o que os painéis cobrem
+        b.autoresizingMask = [.width, .height]
+        content.addSubview(b, positioned: .below, relativeTo: hud)
+        sessionBar.isHidden = true
+        b.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.2
+            b.animator().alphaValue = 1
+        }
+        window?.makeFirstResponder(b.canvas)
+        refresh()
+    }
+
+    private func testBoard() {
+        func log(_ step: String) {
+            let focus = window?.firstResponder
+            SessionStatus.log("teste: \(step): lousa \(isBoard), brain \(isBrain), canvas \(isWorkflow), sessões \(dots.flatMap(\.sessions).count), ferramenta \(board.map { "\($0.canvas.tool)" } ?? "-"), teclado em \(focus.map { String(describing: type(of: $0)) } ?? "-"), ⌘Z na lousa \(focus === board?.canvas)")
+        }
+        let steps: [(String, () -> Void)] = [
+            ("⌘D abre", { self.toggleBoard(nil) }),
+            ("marca-texto e brain por cima", { self.board?.canvas.tool = .marker; self.toggleBrain(nil) }),
+            ("⌘D de novo", { self.toggleBoard(nil) }),
+            ("busca aberta", { self.toggleSearch(nil) }),
+            ("busca cancelada", { self.finishSearch(nil) }),
+            ("navegador aberto", { self.toggleLocalhost(nil) }),
+            ("navegador fechado", { self.toggleLocalhost(nil) }),
+            ("⌘W fecha só a lousa", { self.closeSession(nil) }),
+            ("lousa, e ⌘1 vai para a sessão", { self.toggleBoard(nil); self.selectSession(at: 0) }),
+            ("lousa, e ⌘E volta às sessões", { self.toggleBoard(nil); self.toggleWorkflow(nil) }),
+            ("⌘E de volta ao canvas", { self.toggleWorkflow(nil) }),
+            ("lousa, e a última sessão acaba sozinha", { self.toggleBoard(nil); self.dots.flatMap(\.sessions).forEach { self.close($0) } }),
+            ("sai da lousa sem nenhuma sessão", { self.toggleBoard(nil) }),
+        ]
+        for (i, step) in steps.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3 + Double(i)) {
+                step.1()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { log(step.0) }
+            }
+        }
+    }
+
+    private func exitBoard() {
+        guard isBoard, let b = board else { return }
+        b.canvas.save()
+        b.removeFromSuperview()
         BrainMap.current?.map.isHidden = false
         sessionBar.isHidden = isWorkflow
         focusCurrent()
@@ -1641,7 +1749,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             }
             if isBrain { exitBrain() }
             if let canvas = workflow?.canvas {
-                canvas.openPage(url, near: owner, focus: sender === currentSession)
+                // Quem está riscando a lousa continua nela: a página espera no canvas.
+                canvas.openPage(url, near: owner, focus: sender === currentSession && !isBoard)
                 return .init(text: "Visualização aberta no canvas junto ao projeto " + owner.name + ".")
             }
             guard sender === currentSession else {
@@ -1861,15 +1970,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         for d in dots { for s in d.sessions { s.terminal.font = Theme.font(size: clamped) } }
     }
 
-    @objc func biggerFont(_ sender: Any?) { setFontSize(Settings.fontSize + 1) }
-    @objc func smallerFont(_ sender: Any?) { setFontSize(Settings.fontSize - 1) }
-    @objc func resetFont(_ sender: Any?) { setFontSize(13) }
+    // Na lousa, as mesmas teclas dão zoom: a letra dos terminais nem está à vista.
+    @objc func biggerFont(_ sender: Any?) { if isBoard { board?.canvas.zoomIn() } else { setFontSize(Settings.fontSize + 1) } }
+    @objc func smallerFont(_ sender: Any?) { if isBoard { board?.canvas.zoomOut() } else { setFontSize(Settings.fontSize - 1) } }
+    @objc func resetFont(_ sender: Any?) { if isBoard { board?.canvas.resetZoom() } else { setFontSize(13) } }
 
     // MARK: - NSWindowDelegate
 
     func saveForTermination() {
         guard !closing else { return }
         FileContentView.flushAll()
+        board?.canvas.save()
         save()
         linksChanged()
     }
