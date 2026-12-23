@@ -4,16 +4,13 @@
     <title>Dot</title>
     <link>https://jgsimi.github.io/dot/appcast.xml</link>
     <item>
-      <title>Dot 0.10.0</title>
-      <pubDate>Wed, 23 Dec 2026 18:23:08 +0000</pubDate>
-      <sparkle:version>68</sparkle:version>
-      <sparkle:shortVersionString>0.10.0</sparkle:shortVersionString>
+      <title>Dot 0.11.0</title>
+      <pubDate>Wed, 23 Dec 2026 19:53:31 +0000</pubDate>
+      <sparkle:version>71</sparkle:version>
+      <sparkle:shortVersionString>0.11.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[- Lousa (⌘D): uma tela nova para rabiscar, com caneta, marca-texto, borracha, 6 cores e 3 espessuras. O quadro é infinito: dois dedos movem e a pinça dá zoom.
-- Segure parado no fim do traço para endireitar linhas, retângulos e elipses.
-- Selecione com um laço para mover, duplicar ou apagar. Tudo pode ser desfeito e a lousa salva sozinha.
-- Copie o desenho como imagem ou exporte em PNG.]]></description>
-      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.10.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="womuV3AxTrI9Fdh5xxyFoXPFj1iRyTwL+gaqfg7E9YwtEs19tSsvTwliIuPDYdsZYcXEoIwS9VcD1ksggJslCA==" length="8518860" />
+      <description sparkle:format="plain-text"><![CDATA[Lousa: retângulo, elipse, losango e triângulo com texto dentro, ligados por fios que acompanham quando você move as formas. Também dá para escrever texto solto.]]></description>
+      <enclosure url="https://github.com/JGSimi/dot/releases/download/v0.11.0/Dot.dmg" type="application/octet-stream" sparkle:edSignature="j6rJGOb09HstajLKYPq289psat7IomZFGWJqpgeZaW+Z0LtpExKHEDgnSWRwv6r9dVILwqlVtY5FA1Un8UJOCQ==" length="8670930" />
     </item>
   </channel>
 </rss>
