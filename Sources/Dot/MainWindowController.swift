@@ -1679,12 +1679,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             ("lousa, e a última sessão acaba sozinha", { self.toggleBoard(nil); self.dots.flatMap(\.sessions).forEach { self.close($0) } }),
             ("sai da lousa sem nenhuma sessão", { self.toggleBoard(nil) }),
         ]
-        for (i, step) in steps.enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3 + Double(i)) {
-                step.1()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { log(step.0) }
-            }
+        // Um passo só começa depois do registro do anterior: agendados todos de uma vez, os atrasos do sistema os misturam.
+        func run(_ i: Int) {
+            guard i < steps.count else { return }
+            steps[i].1()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { log(steps[i].0); run(i + 1) }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { run(0) }
     }
 
     private func exitBoard() {
