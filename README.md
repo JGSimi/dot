@@ -33,6 +33,8 @@ Terminal nativo de macOS para trabalhar com [Claude Code](https://claude.com/cla
   No canvas, clique em **Ver Brain** (ou no menu **…** em janelas estreitas) para acompanhar as mudanças
   ao lado das sessões. O cabeçalho mostra as notas novas e atualizadas. Clique no cartão para interagir,
   numa estrela para aproximar ou num planeta para abrir a nota. Fechar o cartão mantém as memórias.
+- **Lousa** (`⌘D`). Um quadro infinito para rabiscar: caneta, marca-texto, borracha e seleção. Segurar parado no fim do
+  traço endireita linhas, retângulos e elipses. Salva sozinha e exporta PNG.
 
 ## Retomar conversas
 
