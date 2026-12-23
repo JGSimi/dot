@@ -1656,7 +1656,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     private func testBoard() {
         func log(_ step: String) {
             let focus = window?.firstResponder
-            if let c = board?.canvas { SessionStatus.log("teste: \(step): \(c.strokes.count) traços, cor \(c.ink), espessura \(c.lineWidth), zoom \(c.zoom)") }
+            if let c = board?.canvas { SessionStatus.log("teste: \(step): \(c.strokes.count) traços, cor \(c.ink), espessura \(c.lineWidth), zoom \(c.zoom), textos \(c.strokes.compactMap { $0.figure?.label ?? $0.text?.string }), fios \(c.strokes.compactMap(\.wire).map { "\($0.from.id ?? 0)–\($0.to.id ?? 0) até \(Int($0.to.point.x)),\(Int($0.to.point.y))" })") }
             SessionStatus.log("teste: \(step): lousa \(isBoard), brain \(isBrain), canvas \(isWorkflow), sessões \(dots.flatMap(\.sessions).count), ferramenta \(board.map { "\($0.canvas.tool)" } ?? "-"), teclado em \(focus.map { String(describing: type(of: $0)) } ?? "-"), ⌘Z na lousa \(focus === board?.canvas)")
         }
         let steps: [(String, () -> Void)] = [
@@ -1666,6 +1666,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             ("clica em Azul e aperta M", { self.testMouse(on: "Azul"); self.testKey("m", 46) }),
             ("aperta ] três vezes", { for _ in 0..<3 { self.testKey("]", 30) } }),
             ("clica em Desfazer", { self.testMouse(on: "Desfazer") }),
+            ("aperta R e desenha um retângulo", { self.testKey("r", 15); self.testMouse([CGPoint(x: 200, y: 420), CGPoint(x: 300, y: 480), CGPoint(x: 380, y: 520)]) }),
+            ("clica em Elipse e desenha", { self.testMouse(on: "Elipse"); self.testMouse([CGPoint(x: 600, y: 200), CGPoint(x: 700, y: 260), CGPoint(x: 780, y: 320)]) }),
+            ("aperta F e liga as duas", { self.testKey("f", 3); self.testMouse([CGPoint(x: 290, y: 470), CGPoint(x: 500, y: 400), CGPoint(x: 690, y: 260)]) }),
+            ("aperta T e escreve no retângulo", { self.testKey("t", 17); self.testMouse([CGPoint(x: 290, y: 470)]); for (k, c) in [("r", 15), ("p", 35), ("0", 29)] as [(String, UInt16)] { self.testKey(k, c) } }),
+            ("Esc guarda o texto", { self.testKey("\u{1b}", 53) }),
+            ("arrasta a elipse", { self.testMouse([CGPoint(x: 690, y: 230), CGPoint(x: 700, y: 330), CGPoint(x: 720, y: 430)]) }),
             ("marca-texto e brain por cima", { self.board?.canvas.tool = .marker; self.toggleBrain(nil) }),
             ("⌘D de novo", { self.toggleBoard(nil) }),
             ("busca aberta", { self.toggleSearch(nil) }),

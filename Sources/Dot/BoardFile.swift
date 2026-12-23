@@ -1,8 +1,9 @@
 import Foundation
 
-/// A lousa em disco: JSON com versão. Os pontos vão como inteiros (1/50 de ponto), cada um pela diferença do anterior.
+/// A lousa em disco: JSON com versão. Só com traços sai na versão 1, que o Dot 0.10.0 ainda abre; formas, fios e textos pedem a 2.
+/// Os pontos vão como inteiros (1/50 de ponto), cada um pela diferença do anterior.
 struct BoardFile {
-    static let version = 1
+    static let version = 2
     static let unit: CGFloat = 50
 
     var camera = BoardCamera()
@@ -15,13 +16,17 @@ struct BoardFile {
     private struct Version: Decodable { let v: Int }
     private struct Saved: Decodable {
         struct Stroke: Decodable {
-            let k: String, c: BoardInk, w: Double, s: Int?, p: [Int]
+            let k: String, c: BoardInk, w: Double, s: Int?, p: [Int]?
+            /// Forma: caixa (x, y, largura, altura). Texto: x, y. Fio: as duas pontas.
+            let b: [Int]?, t: String?
+            /// Fio: posição na lista (a partir de 1) do elemento preso em cada ponta; 0 = solta.
+            let e: [Int]?
         }
         let v: Int, camera: [Double], strokes: [Stroke]
     }
 
     static func decode(_ data: Data) throws -> BoardFile {
-        guard let saved = try? JSONDecoder().decode(Saved.self, from: data), saved.v == version, saved.camera.count == 3 else {
+        guard let saved = try? JSONDecoder().decode(Saved.self, from: data), (1...version).contains(saved.v), saved.camera.count == 3 else {
             // Só aqui vale olhar a versão à parte: o caso comum lê o arquivo uma vez.
             if let v = try? JSONDecoder().decode(Version.self, from: data).v, v > version { throw Problem.newer(v) }
             throw Problem.broken
@@ -29,26 +34,78 @@ struct BoardFile {
         var file = BoardFile()
         file.camera = BoardCamera(origin: CGPoint(x: saved.camera[0], y: saved.camera[1]),
                                   zoom: BoardCamera.clamp(saved.camera[2]))
-        file.strokes = try saved.strokes.enumerated().map { i, s in
-            guard s.k == "pen" || s.k == "marker", s.w > 0, !s.p.isEmpty, s.p.count % 3 == 0 else { throw Problem.broken }
-            var x = 0, y = 0, w = 0
-            let points = try stride(from: 0, to: s.p.count, by: 3).map { k -> BoardPoint in
-                // Um número absurdo não pode derrubar o app na soma.
-                guard s.p[k...(k + 2)].allSatisfy({ abs($0) < 1 << 40 }) else { throw Problem.broken }
-                x += s.p[k]; y += s.p[k + 1]; w += s.p[k + 2]
-                return BoardPoint(x: CGFloat(x) / unit, y: CGFloat(y) / unit, w: CGFloat(w) / 100)
-            }
-            return BoardStroke(id: i + 1, shape: BoardGeometry(isMarker: s.k == "marker", ink: s.c, width: s.w, straight: s.s == 1, points: points))
+        file.strokes = try saved.strokes.enumerated().map { i, s in BoardStroke(id: i + 1, shape: try geometry(s)) }
+        // As pontas presas só têm lugar com todas as formas já lidas.
+        for (i, s) in saved.strokes.enumerated() where s.k == "wire" {
+            let g = file.strokes[i].shape
+            guard var w = g.wire, let e = s.e, e.count == 2 else { continue }
+            func anchor(_ n: Int) -> BoardStroke? { n > 0 && n <= file.strokes.count && file.strokes[n - 1].shape.isAnchor ? file.strokes[n - 1] : nil }
+            let a = anchor(e[0]), b = anchor(e[1])
+            w.from.id = a?.id; w.to.id = b?.id
+            file.strokes[i] = BoardStroke(id: i + 1, shape: .wire(w, from: a, to: b, ink: g.ink, width: g.width))
         }
         return file
     }
 
+    private static func geometry(_ s: Saved.Stroke) throws -> BoardGeometry {
+        guard s.w > 0 else { throw Problem.broken }
+        let box = (s.b ?? []).map { CGFloat($0) / unit }
+        guard box.allSatisfy({ abs($0) < 1e10 }) else { throw Problem.broken }
+        if let kind = BoardFigure.Kind(rawValue: s.k) {
+            guard box.count == 4, box[2] > 0, box[3] > 0 else { throw Problem.broken }
+            return BoardGeometry(BoardFigure(kind: kind, rect: CGRect(x: box[0], y: box[1], width: box[2], height: box[3]), label: s.t ?? ""), ink: s.c, width: s.w)
+        }
+        switch s.k {
+        case "text":
+            guard box.count == 2, let t = s.t, !t.isEmpty else { throw Problem.broken }
+            return BoardGeometry(BoardText(origin: CGPoint(x: box[0], y: box[1]), size: s.w, string: t), ink: s.c)
+        case "wire":
+            guard box.count == 4 else { throw Problem.broken }
+            let w = BoardWire(from: .init(id: nil, point: CGPoint(x: box[0], y: box[1])), to: .init(id: nil, point: CGPoint(x: box[2], y: box[3])))
+            return .wire(w, from: nil, to: nil, ink: s.c, width: s.w)
+        case "pen", "marker":
+            guard let p = s.p, !p.isEmpty, p.count % 3 == 0 else { throw Problem.broken }
+            var x = 0, y = 0, w = 0
+            let points = try stride(from: 0, to: p.count, by: 3).map { k -> BoardPoint in
+                // Um número absurdo não pode derrubar o app na soma.
+                guard p[k...(k + 2)].allSatisfy({ abs($0) < 1 << 40 }) else { throw Problem.broken }
+                x += p[k]; y += p[k + 1]; w += p[k + 2]
+                return BoardPoint(x: CGFloat(x) / unit, y: CGFloat(y) / unit, w: CGFloat(w) / 100)
+            }
+            return BoardGeometry(isMarker: s.k == "marker", ink: s.c, width: s.w, straight: s.s == 1, points: points)
+        default: throw Problem.broken
+        }
+    }
+
     func encode() -> Data {
+        let version = strokes.contains { if case .ink = $0.shape.content { false } else { true } } ? Self.version : 1
+        // Um traço sem pontos não vai para o arquivo: a posição dos outros conta sem ele.
+        let strokes = strokes.filter { !$0.bounds.isNull }
+        let place = Dictionary(uniqueKeysWithValues: strokes.enumerated().map { ($1.id, $0 + 1) })
         var out = Data()
         func text(_ s: String) { out.append(contentsOf: s.utf8) }
-        text("{\"v\":\(Self.version),\"camera\":[\(Double(camera.origin.x)),\(Double(camera.origin.y)),\(Double(camera.zoom))],\"strokes\":[")
+        text("{\"v\":\(version),\"camera\":[\(Double(camera.origin.x)),\(Double(camera.origin.y)),\(Double(camera.zoom))],\"strokes\":[")
         for (i, s) in strokes.enumerated() {
             let g = s.shape
+            func head(_ kind: String, _ box: [CGFloat]) {
+                text("\(i > 0 ? "," : "")\n{\"k\":\"\(kind)\",\"c\":\"\(g.ink.rawValue)\",\"w\":\(Double(g.width)),\"b\":[\(box.map { String(Self.whole($0)) }.joined(separator: ","))]")
+            }
+            func words(_ t: String) {
+                text(",\"t\":")
+                out.append((try? JSONEncoder().encode(t)) ?? Data("\"\"".utf8))
+            }
+            if let f = s.figure {
+                head(f.kind.rawValue, [f.rect.minX, f.rect.minY, f.rect.width, f.rect.height])
+                if !f.label.isEmpty { words(f.label) }
+                text("}")
+                continue
+            }
+            if let t = s.text { head("text", [t.origin.x, t.origin.y]); words(t.string); text("}"); continue }
+            if let w = s.wire {
+                head("wire", [w.from.point.x, w.from.point.y, w.to.point.x, w.to.point.y])
+                text(",\"e\":[\(w.from.id.flatMap { place[$0] } ?? 0),\(w.to.id.flatMap { place[$0] } ?? 0)]}")
+                continue
+            }
             guard let p = g.points.first else { continue }
             text("\(i > 0 ? "," : "")\n{\"k\":\"\(g.isMarker ? "marker" : "pen")\",\"c\":\"\(g.ink.rawValue)\",\"w\":\(Double(g.width))\(g.straight ? ",\"s\":1" : ""),\"p\":[")
             text("\(Self.whole(p.x + s.offset.dx)),\(Self.whole(p.y + s.offset.dy)),\(Int((p.w * 100).rounded()))")

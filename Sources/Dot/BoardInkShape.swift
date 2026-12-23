@@ -7,6 +7,8 @@ enum BoardShape: Equatable {
         var center: CGPoint
         var size: CGSize
         var angle: CGFloat
+        /// Sem contar o giro.
+        var rect: CGRect { CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height) }
 
         func local(_ p: CGPoint) -> CGPoint {
             let dx = p.x - center.x, dy = p.y - center.y

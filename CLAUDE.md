@@ -270,15 +270,23 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   23/12/2026): uma lousa só, na área toda, para rabiscar. Entra e sai como o brain, e os dois nunca ficam abertos juntos
   (`isCovered`, `uncover`). `⌘W` fecha a lousa, não a sessão; `⌘+`, `⌘−` e `⌘0` dão zoom nela. Sessão que acaba ou abre uma
   página sozinha não tira ninguém da lousa. A vista vive enquanto o app roda: ferramenta, câmera e desfazer ficam ao sair e voltar.
-  - Barra embaixo (caneta `P`, marca-texto `M`, borracha `E`, selecionar `V`, 6 cores, 3 espessuras `[ ]`, desfazer, refazer), em duas
-    ou três linhas na janela estreita; no canto do alto, zoom, "Ver tudo" (`0`) e "⋯" com copiar, exportar PNG e limpar. Durante o traço
+  - Barra embaixo (caneta `P`, marca-texto `M`, borracha `E`, selecionar `V`, retângulo `R`, elipse `O`, losango `L`, triângulo `G`,
+    fio `F`, texto `T`, 6 cores, 3 espessuras `[ ]`, desfazer, refazer), em duas, três ou cinco linhas na janela estreita; no canto do alto, zoom, "Ver tudo" (`0`) e "⋯" com copiar, exportar PNG e limpar. Durante o traço
     as barras esmaecem e o mouse passa por elas. `[` e `]` andam por 9 espessuras (`BoardCanvas.widths`): acende o botão mais
     próximo, com o ponto do tamanho escolhido. Todo clique na barra devolve o teclado ao papel. "Ver tudo" enquadra no que as
     barras e os painéis deixam livre (`canvas.insets`).
   - Tinta (`BoardCanvas` e os `Board*` de baixo): pontos guardados em coordenadas da lousa, pintados em telhas (`BoardInkSurface`).
     Parar a mão no fim do traço da caneta endireita linha e forma. Espaço + arrastar move; dois dedos movem, pinça ou ⌘+rolagem dá zoom.
+  - Formas, fios e textos (`BoardPiece.swift`, pedido do João em 23/12/2026) são `BoardStroke` com outro `BoardContent`: mesma lista,
+    ordem, desfazer, borracha e telhas. Arrastar desenha (⇧ = lados iguais), um clique dá o tamanho padrão, e a ferramenta volta
+    para Selecionar com a forma escolhida: quadradinhos mudam o tamanho, bolinhas azuis puxam fio. Fio (`BoardWire`) guarda o `id` de
+    cada ponta e se refaz pelo lado mais direto quando a forma muda (`change`, `rewired`); apagar a forma leva o fio; ponta no vazio
+    fica solta. Só prende em forma e texto. Retângulo ou elipse sem giro endireitado à mão também vira forma.
+    Clique duplo, Return ou `T` escreve dentro da forma, que cresce até o texto caber; no vazio, texto solto. `BoardEditor` é o campo
+    por cima da lousa: Esc, `⌘↩` ou clicar fora termina. Com algo selecionado, cor e espessura da barra valem para ele.
   - Fundo próprio (`BoardChart`, conta pura da câmera): carta celeste a giz, com papel de pontos, órbitas e planetas em cinza. Move e
     dá zoom junto com o papel; não tem relógio, só pinta quando a câmera ou o tamanho mudam.
+  - Formato: `BoardFile` grava a versão 1 se só há traços (o Dot 0.10.0 abre) e a 2 com formas, fios ou textos.
   - Salva em `~/Library/Application Support/Dot/lousa.json`. Instância de teste não lê nem grava esse arquivo (só com `--board-file`).
 - Teclado no canvas: `⌃⇥`, clique no fundo ou `⌥⌘E` solta a sessão em foco (sem foco, `⌃⇥`/`⌃⇧⇥` andam como Tab); setas/Tab escolhem o cartão (anel tracejado),
   Return entra, `+`/`−` zoom, `0` mostra tudo. No brain, setas andam entre notas, Return abre, `+`/`−` zoom e `0` mostra tudo.
@@ -355,7 +363,8 @@ sozinho: a versão nova entra quando o usuário fecha o Dot (menu Dot › "Busca
   nomes, mouse e teclado; pintura.
 - `Sources/Dot/BoardView.swift`: tela da lousa, barras e arquivo salvo. `BoardBackdrop.swift`: fundo (conta e pintura).
   `BoardCanvas.swift`: superfície de desenho (gestos, seleção, desfazer, teclado). `BoardCamera.swift`, `BoardInkPen.swift` (suaviza),
-  `BoardInkShape.swift` (endireita), `BoardStroke.swift` (contorno), `BoardInkSurface.swift` (pintura) e `BoardFile.swift` (disco).
+  `BoardInkShape.swift` (endireita), `BoardStroke.swift` (contorno),
+  `BoardPiece.swift` (formas, fios, textos e a camada viva), `BoardPieces.swift` (alças), `BoardEditor.swift` (campo de texto), `BoardInkSurface.swift` (pintura) e `BoardFile.swift` (disco).
 - `Sources/Dot/SessionBarView.swift`: barra de sessões, pílulas e aviso de troca.
 - `Sources/Dot/FileContentView.swift`: o arquivo aberto (editor, visualizações, vigia do disco, conflito), usado por
   `FileCard.swift` (cartão) e `PreviewView.swift` (painel). `TextFile.swift`: ler e gravar sem estragar; `MarkdownStyle.swift`.

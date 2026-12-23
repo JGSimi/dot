@@ -77,7 +77,7 @@ final class BoardView: NSView {
     private func refresh() {
         tools.refresh()
         fade(canvas.isDrawing)
-        let shows = canvas.isEmpty && !canvas.isDrawing
+        let shows = canvas.isEmpty && !canvas.isDrawing && canvas.editor == nil
         if shows != hintShown {
             hintShown = shows
             animate(shows ? 0.25 : 0.12) { hint.animator().alphaValue = shows ? 1 : 0; gestures.animator().alphaValue = shows ? 1 : 0 }
@@ -123,7 +123,7 @@ final class BoardView: NSView {
         canvas.frame = bounds
         let left = covered.left, right = bounds.width - covered.right, free = right - left
         let size = tools.arrange(width: free - 28)
-        // Sem espaço nem para três linhas (navegador aberto na janela mínima), melhor nenhuma barra do que uma cortada.
+        // Sem espaço nem para a barra mais estreita (navegador aberto na janela mínima), melhor nenhuma barra do que uma cortada.
         tools.isHidden = size.width > free
         corner.isHidden = tools.isHidden
         tools.frame = NSRect(x: (left + (free - size.width) / 2).rounded(), y: bounds.height - size.height - 14, width: size.width, height: size.height)
@@ -277,6 +277,12 @@ final class BoardToolbar: BoardPanel {
             case .marker: (.marker, "Marca-texto", "M")
             case .eraser: (.eraser, "Borracha", "E")
             case .select: (.pointer, "Selecionar", "V")
+            case .rectangle: (.rectangle, "Retângulo", "R")
+            case .ellipse: (.ellipse, "Elipse", "O")
+            case .diamond: (.diamond, "Losango", "L")
+            case .triangle: (.triangle, "Triângulo", "G")
+            case .wire: (.wire, "Fio", "F")
+            case .text: (.text, "Texto", "T")
             }
             return (tool, BoardButton(.icon(icon), label: label, shortcut: key, choice: true))
         }
@@ -300,10 +306,10 @@ final class BoardToolbar: BoardPanel {
             b.action = { [weak self] in
                 guard let self else { return }
                 if self.canvas.tool == .eraser { self.canvas.tool = self.drawing }
-                self.canvas.ink = ink
+                self.canvas.pick(ink: ink)
             }
         }
-        for (width, b) in widthButtons { b.action = { [weak self] in self?.canvas.lineWidth = width } }
+        for (width, b) in widthButtons { b.action = { [weak self] in self?.canvas.pick(width: width) } }
         undoButton.action = { [weak self] in self?.canvas.undo(nil) }
         redoButton.action = { [weak self] in self?.canvas.redo(nil) }
         for b in buttons {
@@ -326,7 +332,7 @@ final class BoardToolbar: BoardPanel {
         for (tool, b) in toolButtons {
             b.isOn = tool == canvas.tool
             // A ferramenta que risca mostra a cor que vai sair dela.
-            b.tint = b.isOn && tool == drawing ? canvas.ink.color : nil
+            b.tint = b.isOn && tool.usesInk ? canvas.ink.color : nil
         }
         for (ink, b) in inkButtons { b.isOn = ink == canvas.ink }
         let nearest = Self.nearest(to: canvas.lineWidth)
@@ -341,7 +347,7 @@ final class BoardToolbar: BoardPanel {
     func returningFocus(_ action: (() -> Void)?) -> () -> Void {
         { [weak canvas] in
             action?()
-            if let canvas { canvas.window?.makeFirstResponder(canvas) }
+            canvas?.takeFocus()
         }
     }
 
@@ -351,18 +357,20 @@ final class BoardToolbar: BoardPanel {
     /// As teclas passam por espessuras que não têm botão: acende o mais próximo, com o ponto do tamanho de verdade.
     static func nearest(to width: CGFloat) -> CGFloat { widths.min { abs($0 - width) < abs($1 - width) }! }
 
-    /// Uma linha; sem espaço, duas (ferramentas e desfazer em cima, cores e espessuras embaixo) ou três. Devolve o tamanho.
+    /// Uma linha; sem espaço, duas (ferramentas em cima, cores, espessuras e desfazer embaixo), três ou cinco. Devolve o tamanho.
     func arrange(width limit: CGFloat) -> NSSize {
         let side: CGFloat = 32, small: CGFloat = 26, gap: CGFloat = 14, pad: CGFloat = 5
         typealias Group = (views: [BoardButton], width: CGFloat)
-        let tools: Group = (toolButtons.map(\.1), side), inks: Group = (inkButtons.map(\.1), small)
+        func kit(_ kinds: [BoardTool]) -> Group { (toolButtons.filter { kinds.contains($0.0) }.map(\.1), side) }
+        let hand = kit([.pen, .marker, .eraser, .select]), figures = kit([.rectangle, .ellipse, .diamond, .triangle]), links = kit([.wire, .text])
+        let inks: Group = (inkButtons.map(\.1), small)
         let widths: Group = (widthButtons.map(\.1), small), history: Group = ([undoButton, redoButton], side)
         func length(_ row: [Group]) -> CGFloat {
             2 * pad + row.reduce(0) { $0 + CGFloat($1.views.count) * $1.width } + CGFloat(row.count - 1) * gap
         }
-        let one = [tools, inks, widths, history]
-        let options = [[one], [[tools, history], [inks, widths]], [[tools], [inks], [widths, history]]]
-        let rows = options.first { $0.allSatisfy { length($0) <= limit } } ?? options[2]
+        let options = [[[hand, figures, links, inks, widths, history]], [[hand, figures, links], [inks, widths, history]],
+                       [[hand, links], [figures, history], [inks, widths]], [[hand], [figures], [links, history], [inks], [widths]]]
+        let rows = options.first { $0.allSatisfy { length($0) <= limit } } ?? options[options.count - 1]
         let total = rows.map(length).max() ?? 0
         for (r, row) in rows.enumerated() {
             var x = ((total - length(row)) / 2).rounded() + pad

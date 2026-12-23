@@ -27,7 +27,7 @@ struct BoardPoint: Equatable {
     var point: CGPoint { CGPoint(x: x, y: y) }
 }
 
-/// A forma de um traço. Não muda depois de criada: mover um traço só troca o deslocamento de `BoardStroke`, e os
+/// A forma de um traço, ou de um elemento de `BoardContent`. Não muda depois de criada: mover um traço só troca o deslocamento de `BoardStroke`, e os
 /// caminhos já calculados continuam valendo. As telhas são pintadas em outras threads, daí a trava.
 final class BoardGeometry {
     static let markerAlpha: CGFloat = 0.32
@@ -42,20 +42,45 @@ final class BoardGeometry {
     let straight: Bool
     let points: [BoardPoint]
     let bounds: CGRect
+    let content: BoardContent
+    /// Texto solto ou o de dentro da forma, já medido, e onde começa.
+    let label: BoardLabel?
+    let labelOrigin: CGPoint
 
     private let lock = NSLock()
     private var paths: [Int: CGPath] = [:]
     private var deltas: [UInt8]?
 
-    init(isMarker: Bool, ink: BoardInk, width: CGFloat, straight: Bool = false, points: [BoardPoint]) {
+    init(isMarker: Bool, ink: BoardInk, width: CGFloat, straight: Bool = false, points: [BoardPoint], content: BoardContent = .ink) {
         self.isMarker = isMarker
         self.ink = ink
         self.width = width
         self.straight = straight
         self.points = points
+        self.content = content
+        var plug: CGFloat = 0
+        switch content {
+        case .text(let t):
+            let made = BoardLabel(t.string, size: t.size, ink: ink)
+            label = made
+            labelOrigin = t.origin
+            bounds = CGRect(origin: t.origin, size: made.size).insetBy(dx: -t.size * 0.15, dy: -t.size * 0.15)
+            return
+        case .figure(let f) where !f.label.isEmpty:
+            let room = f.inner(line: width)
+            let made = BoardLabel(f.label, size: BoardFigure.labelSize(line: width), ink: ink, wrap: room.width, centered: true)
+            label = made
+            labelOrigin = CGPoint(x: room.midX - made.size.width / 2, y: room.midY - made.size.height / 2)
+        case .wire:
+            plug = BoardWire.plug(line: width)
+            fallthrough
+        default:
+            label = nil
+            labelOrigin = .zero
+        }
         var a = CGPoint(x: CGFloat.infinity, y: .infinity), b = CGPoint(x: -CGFloat.infinity, y: -.infinity)
         for p in BoardPath.flatten(points, straight: straight, tolerance: max(0.25, width / 16)) {
-            let r = width * p.w / 2 + 0.5
+            let r = max(plug, width * p.w / 2) + 0.5
             a.x = min(a.x, p.x - r); a.y = min(a.y, p.y - r)
             b.x = max(b.x, p.x + r); b.y = max(b.y, p.y + r)
         }
@@ -72,6 +97,9 @@ final class BoardGeometry {
         let near = level < 0 ? BoardPath.simplify(points, width: width, tolerance: 0.2 / detail) : points
         let flat = BoardPath.flatten(near, straight: straight, tolerance: 0.12 / detail)
         let path = BoardPath.outline(flat, width: width)
+        if case .wire = content, let a = points.first, let b = points.last {
+            for p in [a, b] { BoardPath.circle(path, p.point, BoardWire.plug(line: width)) }
+        }
         if paths.count > 1 { paths.removeAll() }
         paths[level] = path
         return path
@@ -88,6 +116,12 @@ final class BoardGeometry {
 
     /// Menor distância entre o segmento e a tinta (0 = encosta).
     func distance(from a: CGPoint, to b: CGPoint) -> CGFloat {
+        if text != nil {
+            let r = frame
+            if r.contains(a) || r.contains(b) { return 0 }
+            let c = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
+            return (0..<4).map { BoardPath.distance(a, b, c[$0], c[($0 + 1) % 4]) }.min() ?? .infinity
+        }
         guard let first = points.first else { return .infinity }
         func radius(_ p: BoardPoint) -> CGFloat { width * p.w / 2 }
         if points.count == 1 { return max(0, BoardPath.distance(first.point, a, b) - radius(first)) }
@@ -102,7 +136,10 @@ final class BoardGeometry {
 
     /// Pontos espalhados por igual no traço, para saber quanto dele o laço pegou.
     func samples() -> [CGPoint] {
-        points.count < 2 ? points.map(\.point) : BoardPath.resample(points.map(\.point), count: 24)
+        if text != nil {
+            return (0..<15).map { CGPoint(x: frame.minX + frame.width * (CGFloat($0 % 5) + 0.5) / 5, y: frame.minY + frame.height * (CGFloat($0 / 5) + 0.5) / 3) }
+        }
+        return points.count < 2 ? points.map(\.point) : BoardPath.resample(points.map(\.point), count: 24)
     }
 }
 
@@ -143,11 +180,17 @@ struct BoardStroke {
     func draw(in ctx: CGContext, scale: CGFloat) {
         ctx.saveGState()
         ctx.translateBy(x: offset.dx, y: offset.dy)
+        if let area = shape.area {
+            ctx.addPath(area)
+            ctx.setFillColor(shape.ink.color.withAlphaComponent(BoardGeometry.areaAlpha).cgColor)
+            ctx.fillPath()
+        }
         ctx.addPath(shape.path(scale: scale))
         // O contorno é um preenchimento só, então o marca-texto não soma onde o traço se cruza. `strokePath` somaria: o
         // CoreGraphics parte traços longos em pedaços.
         ctx.setFillColor(shape.ink.color.withAlphaComponent(shape.isMarker ? BoardGeometry.markerAlpha : 1).cgColor)
         ctx.fillPath(using: .winding)
+        shape.label?.draw(in: ctx, at: shape.labelOrigin)
         ctx.restoreGState()
     }
 }
@@ -212,7 +255,7 @@ enum BoardPath {
 
     /// Fita de largura variável com pontas redondas. Todas as partes giram para o mesmo lado, então a união sai
     /// inteira no preenchimento por `winding`, sem buraco nas curvas fechadas.
-    static func outline(_ points: [BoardPoint], width: CGFloat) -> CGPath {
+    static func outline(_ points: [BoardPoint], width: CGFloat) -> CGMutablePath {
         let path = CGMutablePath()
         var q: [BoardPoint] = []
         q.reserveCapacity(points.count)
@@ -258,7 +301,7 @@ enum BoardPath {
         return path
     }
 
-    private static func circle(_ path: CGMutablePath, _ c: CGPoint, _ r: CGFloat) {
+    static func circle(_ path: CGMutablePath, _ c: CGPoint, _ r: CGFloat) {
         let k = r * 0.5523
         path.move(to: CGPoint(x: c.x + r, y: c.y))
         path.addCurve(to: CGPoint(x: c.x, y: c.y - r), control1: CGPoint(x: c.x + r, y: c.y - k), control2: CGPoint(x: c.x + k, y: c.y - r))

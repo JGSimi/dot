@@ -203,7 +203,7 @@ final class BoardTests: XCTestCase {
     }
 
     func testBoardIconsAreWellFormed() {
-        for icon in [DotPattern.board, .pen, .marker, .eraser, .pointer, .undo, .redo] {
+        for icon in [DotPattern.board, .pen, .marker, .eraser, .pointer, .undo, .redo, .rectangle, .ellipse, .diamond, .triangle, .wire, .text] {
             XCTAssertEqual(icon.lines.map(\.count), Array(repeating: 9, count: 9))
         }
     }

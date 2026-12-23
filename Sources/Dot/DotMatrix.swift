@@ -144,6 +144,67 @@ struct DotPattern: Equatable {
         ".oooo....",
         ".o..oo...",
         "....oo..."])
+    static let rectangle = DotPattern(lines: [
+        ".........",
+        "ooooooooo",
+        "o.......o",
+        "o.......o",
+        "o.......o",
+        "o.......o",
+        "o.......o",
+        "ooooooooo",
+        "........."])
+    static let ellipse = DotPattern(lines: [
+        "..ooooo..",
+        ".o.....o.",
+        "o.......o",
+        "o.......o",
+        "o.......o",
+        "o.......o",
+        "o.......o",
+        ".o.....o.",
+        "..ooooo.."])
+    static let diamond = DotPattern(lines: [
+        "....o....",
+        "...o.o...",
+        "..o...o..",
+        ".o.....o.",
+        "o.......o",
+        ".o.....o.",
+        "..o...o..",
+        "...o.o...",
+        "....o...."])
+    static let triangle = DotPattern(lines: [
+        ".........",
+        "....o....",
+        "...o.o...",
+        "...o.o...",
+        "..o...o..",
+        "..o...o..",
+        ".o.....o.",
+        "ooooooooo",
+        "........."])
+    /// Duas pontas e o cabo entre elas.
+    static let wire = DotPattern(lines: [
+        "oo.......",
+        "oooo.....",
+        "oo..o....",
+        "....o....",
+        "....o....",
+        "....o....",
+        "....o..oo",
+        ".....oooo",
+        ".......oo"])
+    static let text = DotPattern(lines: [
+        "ooooooooo",
+        "o...o...o",
+        "....o....",
+        "....o....",
+        "....o....",
+        "....o....",
+        "....o....",
+        "....o....",
+        "...ooo..."])
     static let undo = DotPattern(lines: [
         "...o.....",
         "..oo.....",

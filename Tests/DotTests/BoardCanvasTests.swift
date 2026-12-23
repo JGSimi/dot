@@ -122,7 +122,7 @@ final class BoardCanvasTests: XCTestCase {
         RunLoop.main.run(until: Date() + 0.65)
         b.drag(CGPoint(x: 202, y: 207), time: 3)
         b.release(CGPoint(x: 202, y: 207))
-        XCTAssertEqual(b.strokes.last?.shape.points.count, 5, "não virou retângulo")
+        XCTAssertEqual(b.strokes.last?.figure?.kind, .rectangle, "não virou retângulo")
         XCTAssertEqual(b.strokes.last?.shape.straight, true)
 
         b.press(CGPoint(x: 500, y: 500), time: 0)
