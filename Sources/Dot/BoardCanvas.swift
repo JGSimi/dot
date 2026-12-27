@@ -110,6 +110,7 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
         var copies = false
         var moving: [BoardStroke] = []
         var sheet: BoardSurface.Sheet?
+        var guides: BoardGuides?
         var offset = CGVector.zero
         var wires: [Following] = []
         var started = false
@@ -149,6 +150,7 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
         let startView: CGPoint
         let piece: Following
         var moved = false
+        var port: Int?
         init(wire: BoardWire, holdsStart: Bool, startView: CGPoint, piece: Following) {
             self.wire = wire; self.holdsStart = holdsStart; self.startView = startView; self.piece = piece
         }
@@ -433,7 +435,7 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
         switch gesture {
         case .write(let w): write(w, to: at, view: p, time: time, pressure: pressure, proportional: modifiers.contains(.shift))
         case .erase(let e): erase(e, to: at)
-        case .grab(let g): grab(g, to: at, view: p, copies: modifiers.contains(.option))
+        case .grab(let g): grab(g, to: at, view: p, copies: modifiers.contains(.option), snap: !modifiers.contains(.control))
         case .lasso(let l):
             let last = l.points[l.points.count - 1]
             guard hypot(at.x - last.x, at.y - last.y) * camera.zoom >= 2 else { return }
@@ -454,6 +456,12 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
 
     func release(_ p: CGPoint, modifiers: NSEvent.ModifierFlags = []) {
         guard let g = gesture else { return }
+        if case .wire(let w) = g, !w.moved, let side = w.port, let source = element(w.wire.from.id),
+           hypot(p.x - w.startView.x, p.y - w.startView.y) <= 4 {
+            endGesture()
+            extend(source, side: side)
+            return
+        }
         if case .grab(let grab) = g, !grab.started, let hit = grab.hit {
             // Clique sem arrastar dentro da seleção: fica só o traço clicado, ou nada.
             gesture = nil
@@ -501,6 +509,7 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
             surface.remove(w.live.holder)
         case .erase(let e): if !e.removed.isEmpty { replace(removing: [], adding: e.removed) }
         case .grab(let g):
+            if let guides = g.guides { surface.remove(guides.layer) }
             if let sheet = g.sheet {
                 lifted = []
                 surface.invalidate(g.moving.map(\.bounds) + g.wires.compactMap { $0.before?.bounds })
@@ -669,6 +678,7 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
         guard ids != selection else { return }
         selection = ids
         refreshSelection()
+        onChange?()
     }
 
     /// Caixa em volta da seleção e um halo em cada traço (com muitos, só a caixa).
@@ -714,7 +724,7 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
         }
     }
 
-    private func grab(_ g: Grabbing, to at: CGPoint, view p: CGPoint, copies: Bool) {
+    private func grab(_ g: Grabbing, to at: CGPoint, view p: CGPoint, copies: Bool, snap: Bool) {
         if !g.started {
             guard hypot(p.x - g.startView.x, p.y - g.startView.y) > 3 else { return }
             let list = selected
@@ -737,6 +747,15 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
             let moving = g.moving
             let sheet = BoardSurface.Sheet { moving }
             g.sheet = sheet
+            let anchors = moving.filter { $0.shape.isAnchor }
+            if !anchors.isEmpty {
+                let visible = camera.visible(bounds.size)
+                let targets = strokes.filter { (copies || !ids.contains($0.id)) && $0.shape.isAnchor && visible.intersects($0.bounds) }
+                let frame = anchors.reduce(CGRect.null) { $0.union($1.frame) }
+                let guides = BoardGuides(frame: frame, targets: targets.map(\.frame), zoom: zoom)
+                surface.add(guides.layer, at: .above, scale: zoom)
+                g.guides = guides
+            }
             if !copies { lifted = Set(moving.map(\.id)).union(apart) }
             hideHandles()
             surface.add(sheet)
@@ -746,6 +765,7 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
         g.offset = CGVector(dx: at.x - g.start.x, dy: at.y - g.start.y)
         guard let sheet = g.sheet else { return }
         BoardSurface.still {
+            if let guides = g.guides { g.offset = guides.snap(g.offset, enabled: snap) }
             surface.move(sheet, to: g.offset)
             if let selectionLayer { surface.move(selectionLayer, to: g.offset) }
             guard !g.wires.isEmpty else { return }
@@ -755,6 +775,7 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
     }
 
     private func drop(_ g: Grabbing) {
+        if let guides = g.guides { surface.remove(guides.layer) }
         guard let sheet = g.sheet else { return }
         lifted = []
         let moved = g.moving.map { $0.moved(by: g.offset) }
@@ -915,8 +936,9 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
             gesture = .resize(g)
             lift([g.piece] + g.wires)
             hideHandles()
-        case .port:
+        case .port(let side):
             pull(BoardWire(from: .init(id: s.id, point: at), to: .init(id: nil, point: at)), view: p)
+            if case .wire(let w)? = gesture { w.port = side }
         case .wireEnd(let start):
             guard let w = s.wire else { return }
             let g = Wiring(wire: w, holdsStart: start, startView: p, piece: follow(s))
@@ -1032,6 +1054,7 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
             // Quadradinho muda o tamanho, bolinha puxa fio.
             var side: CGFloat = 9, round = false
             if case .corner = h {} else { side = 10; round = true }
+            if case .port = h, s.shape.figure != nil { side = 14 }
             let l = CAShapeLayer(), b = camera.board(p)
             let r = CGRect(x: b.x * k - side / 2, y: b.y * k - side / 2, width: side, height: side), c = round ? side / 2 : 2
             l.path = CGPath(roundedRect: r, cornerWidth: c, cornerHeight: c, transform: nil)
@@ -1039,6 +1062,18 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
             l.strokeColor = (round ? Theme.canvas : Theme.folderTint).cgColor
             l.lineWidth = 1.5
             holder.addSublayer(l)
+            if case .port = h, s.shape.figure != nil {
+                let plus = CGMutablePath()
+                plus.move(to: CGPoint(x: r.midX - 2.5, y: r.midY))
+                plus.addLine(to: CGPoint(x: r.midX + 2.5, y: r.midY))
+                plus.move(to: CGPoint(x: r.midX, y: r.midY - 2.5))
+                plus.addLine(to: CGPoint(x: r.midX, y: r.midY + 2.5))
+                let mark = CAShapeLayer()
+                mark.path = plus
+                mark.strokeColor = Theme.canvas.cgColor
+                mark.lineWidth = 1.25
+                holder.addSublayer(mark)
+            }
         }
         surface.add(holder, at: .above, scale: k)
         handleLayer = holder
@@ -1110,6 +1145,126 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
         if tool == .text { tool = .select }
         if tool == .select, let kept { select([kept]); refreshSelection() }
         onChange?()
+    }
+
+
+    // MARK: Diagramas
+
+    private var usableCenter: CGPoint {
+        camera.board(CGPoint(x: (bounds.width + insets.left - insets.right) / 2,
+                             y: (bounds.height + insets.top - insets.bottom) / 2))
+    }
+
+    private func connection(_ a: BoardStroke, _ b: BoardStroke) -> BoardStroke {
+        let wire = BoardWire(from: .init(id: a.id, point: .zero), to: .init(id: b.id, point: .zero))
+        return BoardStroke(id: takeID(), shape: .wire(wire, from: a, to: b, ink: b.shape.ink, width: 2))
+    }
+
+    func insertDiagram(_ diagram: BoardDiagram) {
+        guard gesture == nil else { return }
+        finishEditing()
+        let nodes = diagram.nodes
+        let figures = nodes.map(\.figure)
+        let box = figures.reduce(CGRect.null) { $0.union($1.rect) }
+        let center = usableCenter
+        var dx = center.x - box.midX
+        let dy = center.y - box.midY
+        let target = box.offsetBy(dx: dx, dy: dy).insetBy(dx: -48, dy: -48)
+        if strokes.contains(where: { $0.bounds.intersects(target) }) {
+            dx = contentBounds.maxX + 96 - box.minX
+        }
+        var added = zip(figures, nodes).map { figure, node in
+            var f = figure
+            f.rect = f.rect.offsetBy(dx: dx, dy: dy)
+            return BoardStroke(id: takeID(), shape: BoardGeometry(f, ink: node.ink, width: 3))
+        }
+        for (i, node) in nodes.enumerated() {
+            if let parent = node.parent { added.append(connection(added[parent], added[i])) }
+        }
+        tool = .select
+        select([])
+        commit(Change(removed: [], added: added))
+        focus(added)
+    }
+
+    private func focus(_ items: [BoardStroke]) {
+        guard !items.isEmpty else { return }
+        wheelGoal = nil
+        let area = items.reduce(CGRect.null) { $0.union($1.bounds) }
+        fly(to: .fitting(area, in: bounds.size, insets: insets), seconds: 0.24)
+    }
+
+    func focusSelection() {
+        guard gesture == nil else { return }
+        focus(selected)
+    }
+
+    /// Clicar na porta prolonga o diagrama. Arrastar continua puxando um fio livre.
+    private func extend(_ source: BoardStroke, side: Int) {
+        guard var f = source.figure else { return }
+        f.label = ""
+        let direction = source.shape.ports[side].out
+        let dx = direction.dx * (f.rect.width + 88), dy = direction.dy * (f.rect.height + 88)
+        f.rect = f.rect.offsetBy(dx: dx, dy: dy)
+        // Salta para além da peça ocupada mesmo quando ela é muito maior que a nova.
+        while let obstacle = strokes.first(where: { $0.shape.isAnchor && $0.bounds.intersects(f.rect.insetBy(dx: -12, dy: -12)) }) {
+            if dx > 0 { f.rect.origin.x = obstacle.bounds.maxX + 88 }
+            if dx < 0 { f.rect.origin.x = obstacle.bounds.minX - f.rect.width - 88 }
+            if dy > 0 { f.rect.origin.y = obstacle.bounds.maxY + 88 }
+            if dy < 0 { f.rect.origin.y = obstacle.bounds.minY - f.rect.height - 88 }
+        }
+        let next = BoardStroke(id: takeID(), shape: BoardGeometry(f, ink: source.shape.ink, width: source.shape.width))
+        commit(Change(removed: [], added: [next, connection(source, next)]))
+        select([next.id])
+        let visible = CGRect(x: insets.left, y: insets.top, width: max(1, bounds.width - insets.left - insets.right),
+                             height: max(1, bounds.height - insets.top - insets.bottom))
+        if !visible.contains(camera.view(next.bounds.origin)) ||
+            !visible.contains(camera.view(CGPoint(x: next.bounds.maxX, y: next.bounds.maxY))) {
+            focus([source, next])
+        }
+    }
+
+    var selectedKind: BoardFigure.Kind? {
+        selection.count == 1 ? selected.first?.shape.figure?.kind : nil
+    }
+
+    func convertFigure(to kind: BoardFigure.Kind) {
+        guard gesture == nil, selection.count == 1, let s = selected.first, var f = s.figure, f.kind != kind else { return }
+        f.kind = kind
+        let fitted = f.fitting(line: s.shape.width, anchor: CGPoint(x: 0.5, y: 0.5))
+        change([BoardStroke(id: s.id, shape: BoardGeometry(fitted, ink: s.shape.ink, width: s.shape.width))])
+    }
+
+    var arrangementCount: Int { selected.filter { $0.shape.wire == nil }.count }
+
+    func arrange(_ mode: BoardArrangement) {
+        guard gesture == nil else { return }
+        let items = selected.filter { $0.shape.wire == nil }
+        let moved = mode.arrange(items)
+        let offsets = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.offset) })
+        if moved.contains(where: { offsets[$0.id] != $0.offset }) { change(moved) }
+    }
+
+    func duplicateSelection() {
+        guard gesture == nil, !selection.isEmpty else { return }
+        let list = selected
+        let area = list.reduce(CGRect.null) { $0.union($1.bounds) }
+        let internalWires = strokes.filter { s in
+            guard !selection.contains(s.id), let w = s.wire, let a = w.from.id, let b = w.to.id else { return false }
+            return selection.contains(a) && selection.contains(b)
+        }
+        let copies = cloned(list + internalWires, by: CGVector(dx: area.width + 32, dy: 0))
+        commit(Change(removed: [], added: copies))
+        select(Set(copies.map(\.id)))
+        if !camera.visible(bounds.size).contains(area.offsetBy(dx: area.width + 32, dy: 0)) { focus(list + copies) }
+    }
+
+    private func nudge(_ d: CGVector) {
+        let moved = selected.compactMap { s -> BoardStroke? in
+            if let w = s.wire, w.from.id != nil && w.to.id != nil { return nil }
+            return s.moved(by: d)
+        }
+        if !moved.isEmpty { change(moved) }
     }
 
     // MARK: Conteúdo e desfazer
@@ -1197,7 +1352,18 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
     }
 
     func paste(from board: NSPasteboard) {
-        guard gesture == nil, let data = board.data(forType: Self.pasteboardType),
+        guard gesture == nil else { return }
+        if board.availableType(from: [Self.pasteboardType]) == nil {
+            guard let string = board.string(forType: .string), !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            let text = BoardText(origin: usableCenter, size: BoardText.size(for: lineWidth), string: string)
+            let item = BoardStroke(id: takeID(), shape: BoardGeometry(text, ink: ink))
+            let centered = item.moved(by: CGVector(dx: -item.frame.width / 2, dy: -item.frame.height / 2))
+            tool = .select
+            commit(Change(removed: [], added: [centered]))
+            select([item.id])
+            return
+        }
+        guard let data = board.data(forType: Self.pasteboardType),
               let file = try? BoardFile.decode(data), !file.strokes.isEmpty else { return }
         pasteCount += 1
         // Ao lado do original; se ele está fora da vista, no meio da tela.
@@ -1218,7 +1384,7 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
         case #selector(undo(_:)): return free && canUndo
         case #selector(redo(_:)): return free && canRedo
         case #selector(copy(_:)), #selector(cut(_:)), #selector(delete(_:)): return free && !selection.isEmpty
-        case #selector(paste(_:)): return free && NSPasteboard.general.availableType(from: [Self.pasteboardType]) != nil
+        case #selector(paste(_:)): return free && NSPasteboard.general.availableType(from: [Self.pasteboardType, .string]) != nil
         case #selector(selectAll(_:)): return free && !isEmpty
         default: return true
         }
@@ -1294,7 +1460,7 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
 
     override func keyDown(with event: NSEvent) {
         let mods = event.modifierFlags.intersection([.command, .control, .option])
-        if !mods.isEmpty || !press(key: event.charactersIgnoringModifiers?.lowercased() ?? "", code: event.keyCode, isRepeat: event.isARepeat) {
+        if !mods.isEmpty || !press(key: event.charactersIgnoringModifiers?.lowercased() ?? "", code: event.keyCode, isRepeat: event.isARepeat, shift: event.modifierFlags.contains(.shift)) {
             super.keyDown(with: event)
         }
     }
@@ -1306,7 +1472,14 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
     }
 
     /// `false`: a tecla não é da lousa.
-    func press(key: String, code: UInt16, isRepeat: Bool = false) -> Bool {
+    func press(key: String, code: UInt16, isRepeat: Bool = false, shift: Bool = false) -> Bool {
+        if (123...126).contains(code), !selection.isEmpty {
+            guard gesture == nil else { return true }
+            let step: CGFloat = shift ? 10 : 1
+            nudge(CGVector(dx: code == 123 ? -step : code == 124 ? step : 0,
+                           dy: code == 126 ? -step : code == 125 ? step : 0))
+            return true
+        }
         if code == 53 {
             if gesture != nil { cancelGesture(); return true }
             if !selection.isEmpty { select([]); return true }
@@ -1336,6 +1509,8 @@ final class BoardCanvas: NSView, NSMenuItemValidation {
             if key == "[" { if let w = Self.widths.last(where: { $0 < lineWidth }) { pick(width: w) } }
             else if let w = Self.widths.first(where: { $0 > lineWidth }) { pick(width: w) }
         case "0": showAll()
+        case "d": if !isRepeat { duplicateSelection() }
+        case "z": if !isRepeat { focusSelection() }
         case "+", "=": zoomIn()
         case "-", "_": zoomOut()
         default: return false
