@@ -36,6 +36,12 @@ Terminal nativo de macOS para trabalhar com [Claude Code](https://claude.com/cla
 - **Lousa** (`⌘D`). Um quadro infinito para rabiscar: caneta, marca-texto, borracha e seleção. Formas geométricas com
   texto dentro, ligadas por fios que acompanham quando você as move, e texto solto. Segurar parado no fim do traço endireita
   linhas, retângulos e elipses. Salva sozinha e exporta PNG.
+  - Em **Modelos**, insira um fluxo, uma decisão ou um mapa mental. Dê dois cliques para editar o texto. Clique no
+    **+** azul para criar outra forma conectada ou arraste até uma forma existente para ligá-las.
+  - Com **Selecionar** (`V`), use **Forma** para trocar o contorno. Selecione várias peças com ⇧ + clique ou
+    desenhe um laço para **Organizar**. As guias amarelas alinham durante o arrasto. Segure ⌃ para mover livremente.
+  - As setas movem a seleção em 1 ponto ou 10 com ⇧. `D` duplica com as conexões internas, `Z` enquadra a seleção
+    e `0` mostra tudo. `⌘V` também cola texto editável.
 
 ## Retomar conversas
 

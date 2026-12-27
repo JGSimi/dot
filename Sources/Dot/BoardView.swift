@@ -8,13 +8,19 @@ final class BoardView: NSView {
     let backdrop = BoardBackdrop()
     let tools: BoardToolbar
     private let corner = BoardPanel()
+    private let actions = BoardPanel()
+    private let models = TextButton(symbol: nil, title: "Modelos ⌄")
+    private let convertShape = TextButton(symbol: nil, title: "Forma ⌄")
+    private let organize = TextButton(symbol: nil, title: "Organizar ⌄")
+    private let duplicate = TextButton(symbol: nil, title: "Duplicar")
+    private let focus = TextButton(symbol: nil, title: "Ver seleção")
     private let minus = HeaderButton(symbol: "minus", label: "Afastar (−)")
     private let zoomLabel = TextButton(symbol: nil, title: "100%")
     private let plus = HeaderButton(symbol: "plus", label: "Aproximar (+)")
     private let fit = HeaderButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Ver tudo (0)")
     private let more = HeaderButton(symbol: "ellipsis", label: "Copiar, exportar ou limpar a lousa")
-    private let hint = NSTextField(labelWithString: "Rabisque em qualquer lugar")
-    private let gestures = NSTextField(labelWithString: "Dois dedos movem, pinça dá zoom")
+    private let hint = NSTextField(labelWithString: "Desenhe ou escolha um modelo")
+    private let gestures = NSTextField(labelWithString: "P para desenhar · T para escrever · V para selecionar")
     private let nameTag = BoardTag()
     private let notice = BoardTag()
     private var noticeWork: DispatchWorkItem?
@@ -47,9 +53,30 @@ final class BoardView: NSView {
         gestures.font = .systemFont(ofSize: 12)
         gestures.textColor = Theme.textSecondary
         canvas.setAccessibilityLabel("Lousa")
-        for v in [backdrop, hint, gestures, canvas, tools, corner, nameTag, notice] as [NSView] { addSubview(v) }
+        for v in [backdrop, hint, gestures, canvas, tools, corner, actions, nameTag, notice] as [NSView] { addSubview(v) }
         tools.paper = canvas
         corner.paper = canvas
+        actions.paper = canvas
+        models.action = { [weak self] in
+            guard let self else { return }
+            self.pop(self.modelMenu(), from: self.models)
+        }
+        convertShape.action = { [weak self] in
+            guard let self else { return }
+            self.pop(self.shapeMenu(), from: self.convertShape)
+        }
+        organize.action = { [weak self] in
+            guard let self else { return }
+            self.pop(self.arrangementMenu(), from: self.organize)
+        }
+        duplicate.toolTip = "Duplicar seleção (D)"
+        duplicate.action = { [weak self] in self?.canvas.duplicateSelection() }
+        focus.toolTip = "Enquadrar seleção (Z)"
+        focus.action = { [weak self] in self?.canvas.focusSelection() }
+        for button in [models, convertShape, organize, duplicate, focus] {
+            button.action = tools.returningFocus(button.action)
+            actions.addSubview(button)
+        }
         nameTag.isHidden = true
         notice.isHidden = true
 
@@ -76,11 +103,13 @@ final class BoardView: NSView {
 
     private func refresh() {
         tools.refresh()
+        layoutActions(left: covered.left + 14)
         fade(canvas.isDrawing)
         let shows = canvas.isEmpty && !canvas.isDrawing && canvas.editor == nil
         if shows != hintShown {
             hintShown = shows
-            animate(shows ? 0.25 : 0.12) { hint.animator().alphaValue = shows ? 1 : 0; gestures.animator().alphaValue = shows ? 1 : 0 }
+            hint.alphaValue = shows ? 1 : 0
+            gestures.alphaValue = hint.alphaValue
         }
     }
 
@@ -95,7 +124,7 @@ final class BoardView: NSView {
         guard on != faded else { return }
         faded = on
         if on { nameTag.isHidden = true }
-        animate(on ? 0.12 : 0.22) { for v in [tools, corner] { v.animator().alphaValue = on ? 0.22 : 1 } }
+        animate(on ? 0.12 : 0.22) { for v in [tools, corner, actions] { v.animator().alphaValue = on ? 0.22 : 1 } }
         // O traço acabou em cima de uma barra: a seta volta sem esperar o mouse andar.
         if !on, let window, window.isKeyWindow, let superview,
            let v = hitTest(superview.convert(window.mouseLocationOutsideOfEventStream, from: nil)), v !== canvas { NSCursor.arrow.set() }
@@ -111,7 +140,7 @@ final class BoardView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let v = super.hitTest(point)
         guard let v, v !== canvas, !v.isDescendant(of: canvas) else { return v }
-        let onPanel = v.isDescendant(of: tools) || v.isDescendant(of: corner)
+        let onPanel = v.isDescendant(of: tools) || v.isDescendant(of: corner) || v.isDescendant(of: actions)
         return onPanel && !faded ? v : (superview.map { bounds.contains(convert(point, from: $0)) } ?? false) ? canvas : nil
     }
 
@@ -133,10 +162,11 @@ final class BoardView: NSView {
             x += w + 2
         }
         corner.frame = NSRect(x: right - x - 3 - 14, y: 12, width: x + 3, height: 36)
+        layoutActions(left: left + 14)
         hint.sizeToFit(); gestures.sizeToFit()
         let top = ((bounds.height - size.height - 14) / 2 - 24).rounded()
         hint.isHidden = hint.frame.width + 16 > free
-        gestures.isHidden = hint.isHidden
+        gestures.isHidden = hint.isHidden || gestures.frame.width + 16 > free || top < corner.frame.maxY
         hint.frame.origin = NSPoint(x: (left + (free - hint.frame.width) / 2).rounded(), y: top)
         gestures.frame.origin = NSPoint(x: (left + (free - gestures.frame.width) / 2).rounded(), y: top + hint.frame.height + 6)
         placeNotice()
@@ -173,6 +203,67 @@ final class BoardView: NSView {
 
     // MARK: Ações
 
+    private func layoutActions(left: CGFloat) {
+        let count = canvas.selection.count
+        var x: CGFloat = 5
+        for button in [models, convertShape, organize, duplicate, focus] {
+            button.sizeToFit()
+            let show: Bool
+            switch button {
+            case models: show = true
+            case convertShape: show = canvas.selectedKind != nil
+            case organize: show = count >= 2 && canvas.arrangementCount >= 2
+            default: show = count > 0
+            }
+            button.isHidden = !show || left + x + button.frame.width + 16 > corner.frame.minX
+            if button.isHidden { continue }
+            button.frame.origin = CGPoint(x: x, y: 5)
+            x += button.frame.width + 2
+        }
+        actions.isHidden = tools.isHidden || models.isHidden
+        actions.frame = NSRect(x: left, y: 12, width: x + 3, height: 36)
+    }
+
+    private func modelMenu() -> NSMenu {
+        let menu = NSMenu()
+        for diagram in BoardDiagram.allCases {
+            let item = ClosureMenuItem(diagram.rawValue) { [weak self] in
+                self?.canvas.insertDiagram(diagram)
+                self?.say("Clique duas vezes para editar o texto")
+            }
+            item.image = diagram.preview
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private func shapeMenu() -> NSMenu {
+        let menu = NSMenu()
+        for (kind, title) in [(BoardFigure.Kind.rectangle, "Retângulo"), (.ellipse, "Elipse"), (.diamond, "Losango"), (.triangle, "Triângulo")] {
+            let item = ClosureMenuItem(title) { [weak self] in self?.canvas.convertFigure(to: kind) }
+            item.state = canvas.selectedKind == kind ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private func arrangementMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let count = canvas.arrangementCount
+        for mode in BoardArrangement.allCases {
+            if mode == .top || mode == .across { menu.addItem(.separator()) }
+            let item = ClosureMenuItem(mode.rawValue) { [weak self] in self?.canvas.arrange(mode) }
+            item.isEnabled = count >= mode.minimum
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private func pop(_ menu: NSMenu, from button: NSView) {
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
+    }
+
     private func showMore() {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -181,7 +272,27 @@ final class BoardView: NSView {
         menu.addItem(.separator())
         menu.addItem(ClosureMenuItem("Limpar lousa") { [weak self] in self?.clear() })
         menu.items.forEach { $0.isEnabled = !canvas.isEmpty }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY + 4), in: more)
+        if actions.isHidden || !canvas.selection.isEmpty {
+            menu.insertItem(.separator(), at: 0)
+            let insert = NSMenuItem(title: "Inserir modelo", action: nil, keyEquivalent: "")
+            insert.submenu = modelMenu()
+            menu.insertItem(insert, at: 0)
+        }
+        if !canvas.selection.isEmpty {
+            menu.insertItem(ClosureMenuItem("Ver seleção") { [weak self] in self?.canvas.focusSelection() }, at: 0)
+            menu.insertItem(ClosureMenuItem("Duplicar seleção") { [weak self] in self?.canvas.duplicateSelection() }, at: 0)
+            if canvas.selectedKind != nil {
+                let shape = NSMenuItem(title: "Trocar forma", action: nil, keyEquivalent: "")
+                shape.submenu = shapeMenu()
+                menu.insertItem(shape, at: 0)
+            }
+            if canvas.arrangementCount >= 2 {
+                let arrange = NSMenuItem(title: "Organizar seleção", action: nil, keyEquivalent: "")
+                arrange.submenu = arrangementMenu()
+                menu.insertItem(arrange, at: 0)
+            }
+        }
+        pop(menu, from: more)
     }
 
     private func copyImage() {
